@@ -385,29 +385,54 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   .top .ctype{max-width:96px}
   #symChg{display:none}
 }
+.mobOnly{display:none}
+#mobTools[hidden]{display:none}
 /* ===== Teléfono: pantalla tipo app (no afecta a la PC) ===== */
 @media (max-width:820px){
   html,body{height:100%;overflow:hidden;overscroll-behavior:none}
   body{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);-webkit-text-size-adjust:100%}
-  .top{flex:none;flex-wrap:wrap;gap:6px 8px;padding:6px 8px 4px;align-items:center}
+  .top{flex:none;flex-wrap:nowrap;gap:6px;padding:6px 8px;align-items:center;position:relative;z-index:46}
+  .mobOnly{display:inline-flex;align-items:center}
+  .tfs,.top .tfs{display:none}
+  #tfMob{max-width:76px}
+  #mobMenuBtn{margin-left:auto;padding:5px 10px;font-size:13px;border-radius:8px}
+  body.mobMenu #mobMenuBtn{border-color:var(--accent);color:var(--accent)}
+  .top .btns{display:none !important}
+  body.mobMenu .top .btns{display:flex !important;position:absolute;top:100%;left:6px;right:6px;margin-top:4px;flex-wrap:wrap !important;gap:6px;padding:10px;border-radius:12px;background:var(--surface);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.45);overflow:visible;width:auto}
+  body.mobMenu .top .btns .ghost{padding:8px 12px;font-size:13.5px}
+  .tools{display:none !important}
+  .layout{grid-template-rows:minmax(0,1fr) !important}
+  #favBar,#favBar[hidden]{display:flex !important;position:absolute !important;left:6px !important;top:6px !important;right:auto;padding:2px;border-radius:10px;max-width:calc(100% - 90px);overflow-x:auto;scrollbar-width:none}
+  #favBar .grip{display:none}
+  #favBtns{flex-wrap:nowrap}
+  #favBtns button{width:38px;height:36px;flex:none}
+  #mobToolsBtn{height:36px;padding:0 10px;border:0;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:13px;flex:none}
+  #mobTools{position:fixed;left:0;right:0;bottom:0;height:78dvh;z-index:60;background:var(--surface);border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -12px 40px rgba(0,0,0,.45);display:flex;flex-direction:column}
+  #mobTools .mtHead{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  #mobTools .mtHead span{flex:1;font-size:12px;color:var(--muted)}
+  #mobToolsList{overflow:auto;-webkit-overflow-scrolling:touch;padding:4px 8px calc(16px + env(safe-area-inset-bottom))}
+  #mobToolsList h4{font-size:12px;color:var(--muted);font-weight:600;margin:12px 6px 4px}
+  .mtRow{display:flex;align-items:center;gap:10px;padding:2px}
+  .mtRow .mtGo{flex:1;display:flex;align-items:center;gap:12px;border:0;background:none;color:var(--text);padding:9px 8px;border-radius:8px;font-size:14px;text-align:left}
+  .mtRow .mtGo[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
+  .mtRow svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .mtRow .mtStar{border:0;background:none;font-size:20px;width:44px;height:40px;color:var(--muted)}
+  .mtRow .mtStar.on{color:var(--accent)}
   .top>*{flex:none}
   .top .spacer{display:none}
   .sym{gap:6px;min-width:0}
   #symName{font-size:14px} #symPrice{font-size:14px} #symChg{font-size:11px}
-  .tfs{flex:1 1 0;min-width:0;overflow-x:auto;flex-wrap:nowrap;padding:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .tfs::-webkit-scrollbar,.btns::-webkit-scrollbar,.tools::-webkit-scrollbar,#selBar::-webkit-scrollbar{display:none}
   .tfs button{flex:none;padding:4px 8px;font-size:13px}
   .tfs .tfmore{flex:none;font-size:13px;padding:4px 4px}
   .top .ctype{font-size:13px;padding:3px 4px;max-width:88px}
-  .btns{order:9;flex:1 0 100%;width:100%;overflow-x:auto;flex-wrap:nowrap;border-radius:10px;padding:2px;gap:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .btns>*{flex:none}
   .btns .ghost{padding:5px 9px;font-size:12.5px}
   .btns .sepv{display:none}
-  .layout{flex:1 1 auto;min-height:0;height:auto;grid-template-columns:minmax(0,1fr) !important;grid-template-rows:auto minmax(0,1fr) !important}
   .tools{padding:1px 4px;gap:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .tools button{flex:none;width:40px;height:38px}
+  .layout{flex:1 1 auto;min-height:0;height:auto;grid-template-columns:minmax(0,1fr) !important}
   .chartWrap{min-height:0;padding-bottom:env(safe-area-inset-bottom)}
-  #favBar{display:none !important}
   #selBar{max-width:calc(100% - 12px);overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
   #selBar>*{flex:none}
   /* panel de activos, objetos, trades y escenarios: hoja que sube desde abajo */
@@ -428,11 +453,13 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
 <header class="top">
   <div class="sym"><span id="symName">—</span><span id="symPrice">—</span><span id="symChg"></span></div>
   <div class="tfs" id="tfs" role="group" aria-label="Temporalidad"></div>
+  <select id="tfMob" class="ctype mobOnly" aria-label="Temporalidad"></select>
   <select id="ctype" class="ctype" title="Tipo de gráfico" aria-label="Tipo de gráfico">
     <option value="candles">Velas</option><option value="hollow">Velas huecas</option><option value="bars">Barras</option>
     <option value="line">Línea</option><option value="area">Área</option><option value="ha">Heikin Ashi</option>
   </select>
   <div class="spacer"></div>
+  <button id="mobMenuBtn" class="ghost mobOnly" aria-label="Menú">☰ Menú</button>
   <div class="btns"><button id="indBtn" class="ghost tog master" title="Encender o apagar tu indicador">Indicador</button>
   <span class="sepv"></span>
   <button id="togPaa" class="ghost tog" title="Mostrar u ocultar los niveles anuales (PAA)">Niveles PAA</button>
@@ -511,7 +538,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
       <button id="rpExit" class="ghost" title="Salir de la repetición y volver al tiempo real">Salir</button>
     </div>
     <button id="sideTog" title="Ocultar el panel de activos">›</button>
-    <div id="favBar" hidden><span class="grip" title="Arrastra para mover">⠿</span><div id="favBtns"></div></div>
+    <div id="favBar" hidden><span class="grip" title="Arrastra para mover">⠿</span><button id="mobToolsBtn" class="mobOnly" title="Todas las herramientas" aria-label="Todas las herramientas">✎ ▾</button><div id="favBtns"></div></div>
     <div id="selBar" hidden>
       <span id="selName"></span>
       <input type="color" id="selColor" title="Color">
@@ -615,6 +642,10 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <p class="posHelp">También podés mover cada línea arrastrando su punto en el gráfico. Los porcentajes de las entradas dicen cuánto comprás o vendés en cada una; los de los objetivos, qué parte cerrás en cada uno.</p>
   </div>
 </dialog>
+<div id="mobTools" hidden>
+  <div class="mtHead"><b>Herramientas</b><span>Tocá ★ para tenerla siempre a mano</span><button id="mobToolsClose" class="ghost">✕</button></div>
+  <div id="mobToolsList"></div>
+</div>
 <dialog id="scDlg">
   <div class="dhead"><h2 id="scTit">Escenario</h2><button id="scClose" class="primary">Listo</button></div>
   <div class="albody">
@@ -1030,6 +1061,10 @@ if (!LS.get('mt.bsAdded', false)){
   groups.forEach(g => ['BITSTAMP:ETHUSD', 'BITSTAMP:BTCUSD'].forEach(x => { if (!g.syms.includes(x)) g.syms.unshift(x); }));
   LS.set('mt.groups', groups); LS.set('mt.bsAdded', true);
 }
+if (!LS.get('mt.bsEth2', false)){   // ETHUSD de Bitstamp (azul) en todas las listas
+  groups.forEach(g => { if (!g.syms.includes('BITSTAMP:ETHUSD')){ const i = g.syms.indexOf('BITSTAMP:BTCUSD'); g.syms.splice(i >= 0 ? i + 1 : 0, 0, 'BITSTAMP:ETHUSD'); } });
+  LS.set('mt.groups', groups); LS.set('mt.bsEth2', true);
+}
 let watch = groups[gIdx].syms;
 let wSort = LS.get('mt.sort', 'manual');
 const saveGroups = () => { groups[gIdx].syms = watch; LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx); };
@@ -1146,15 +1181,15 @@ new ResizeObserver(([e]) => {
 const setStatus = t => { $('status').textContent = t; $('status').hidden = !t; };
 
 /* Más historial: al acercarse al borde izquierdo se cargan velas anteriores */
-const MAX_BARS = 30000;
+const MAX_BARS = 50000;
 let loadingOld = false, noMoreOld = false;
 async function loadOlder(){
   if (replay || loadingOld || noMoreOld || !bars.length || bars.length >= MAX_BARS) return;
   const { sym, tf } = state; loadingOld = true;
   try {
-    const first = bars[0].time, older = (await provFor(sym).older(sym, tf, (first - TZ) * 1000)).filter(b => b.time < first);
-    if (sym !== state.sym || tf !== state.tf) return;
-    if (!older.length){ noMoreOld = true; toast('No hay más historial para ' + sym + ' en ' + state.tf + '.'); return; }
+    const seq0 = loadSeq, first = bars[0].time, older = cleanBars(await provFor(sym).older(sym, tf, (first - TZ) * 1000)).filter(b => b.time < first);
+    if (sym !== state.sym || tf !== state.tf || seq0 !== loadSeq || !bars.length || bars[0].time !== first) return;
+    if (!older.length){ noMoreOld = true; return; }
     const vr = ts.getVisibleLogicalRange();
     bars = older.concat(bars);
     candles.setData(bars); vol.setData(bars.map(volBar));
@@ -1166,19 +1201,29 @@ async function loadOlder(){
 }
 ts.subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 60) loadOlder(); });
 
-async function load(){
+let loadSeq = 0, loadTries = 0, loadWatch = null;
+// velas ordenadas y sin repetidas (si no, el gráfico se queda en blanco)
+const cleanBars = b => { const m = new Map(); (b || []).forEach(x => { if (x && isFinite(x.time) && isFinite(x.close)) m.set(x.time, x); }); return [...m.values()].sort((a, c) => a.time - c.time); };
+async function load(retry){
   if (replay) rpStop();
-  const { sym, tf } = state;
-  noMoreOld = false;
-  setStatus('Cargando ' + sym + '…');
+  const { sym, tf } = state, seq = ++loadSeq;
+  if (!retry) loadTries = 0;
+  noMoreOld = false; loadingOld = false;
+  setStatus('Cargando ' + dispName(sym) + '…');
+  // si en 15 segundos no llegó nada, se vuelve a pedir solo
+  clearTimeout(loadWatch); loadWatch = setTimeout(() => { if (seq === loadSeq && !bars.length && loadTries < 3){ loadTries++; load(true); } }, 15000);
   try {
-    const b = await fetchBars(sym, tf);
-    if (sym !== state.sym || tf !== state.tf) return;
+    const b = cleanBars(await fetchBars(sym, tf));
+    if (seq !== loadSeq || sym !== state.sym || tf !== state.tf) return;
+    if (!b.length) throw new Error('no llegaron velas.');
     bars = b;
   } catch (e) {
+    if (seq !== loadSeq) return;
+    if (loadTries < 3){ loadTries++; setStatus('Reintentando ' + dispName(sym) + '… (' + loadTries + ')'); setTimeout(() => { if (seq === loadSeq) load(true); }, 1200 * loadTries); return; }
     setStatus('No se pudieron cargar los datos de ' + sym + '. Detalle: ' + (e.message || 'error desconocido') + ' Si tienes un bloqueador de anuncios, una VPN o un antivirus con protección web, prueba a desactivarlo para esta página.');
     return;
   }
+  clearTimeout(loadWatch);
   const prec = precFor(bars.at(-1).close);
   candles.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec } });
   candles.setData(bars); updFuture();
@@ -1186,13 +1231,15 @@ async function load(){
   vol.setData(bars.map(volBar));
   ts.setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + (ind.on ? ind.right + 18 : 8) });
   setStatus('');
-  renderPriceLines();
-  updateHeader();
-  openKline();
-  indApply(); loadDaily(sym); H0(); updUndo();
-  renderTrades(); renderScen();
+  // cada paso por separado: si uno falla, el gráfico igual queda cargado
+  [renderPriceLines, updateHeader, openKline, indApply, () => loadDaily(sym), H0, updUndo, renderTrades, renderScen].forEach(f => { try { f(); } catch (err) { console.warn(err); } });
   if (afterLoad){ const cb = afterLoad; afterLoad = null; setTimeout(cb, 60); }
+  // más historial de entrada: se piden velas anteriores en segundo plano
+  (async () => { for (let k = 0; k < 4; k++){ await new Promise(r => setTimeout(r, 400)); if (seq !== loadSeq || replay || noMoreOld) return; await loadOlder(); } })();
 }
+// al volver a la terminal (teléfono), si el gráfico quedó vacío se vuelve a cargar
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !bars.length) load(); });
+$('status').addEventListener('click', () => load());
 
 function openKline(){
   if (klineWs){ klineWs.onclose = null; klineWs.close(); }
@@ -1259,6 +1306,7 @@ function updateHeader(){
 
 /* ---------- Temporalidades ---------- */
 function renderTfs(){
+  { const m = $('tfMob'); if (m){ m.innerHTML = TF.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join(''); m.value = state.tf; } }
   $('tfs').innerHTML = '';
   const go = v => { state.tf = v; LS.set('mt.state', state); renderTfs(); load(); };
   TF.filter(t => TF_MAIN.includes(t[0])).forEach(([v, label]) => {
@@ -3860,6 +3908,35 @@ addEventListener('storage', e => {
   else if (e.key === 'mt.theme'){ document.documentElement.dataset.theme = LS.get('mt.theme', 'dark'); applyTheme(); }
   else if (e.key === 'mt.ind'){ ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {})); indApply(); }
 });
+
+/* ---------- Teléfono: menú y herramientas en desplegables ---------- */
+$('tfMob').onchange = () => { state.tf = $('tfMob').value; LS.set('mt.state', state); renderTfs(); load(); };
+$('mobMenuBtn').onclick = () => document.body.classList.toggle('mobMenu');
+document.addEventListener('pointerdown', e => { if (document.body.classList.contains('mobMenu') && !e.target.closest('.btns, #mobMenuBtn, dialog')) document.body.classList.remove('mobMenu'); });
+function buildMobTools(){
+  const L = $('mobToolsList'); L.innerHTML = '';
+  const row = (iconHTML, name, onGo, key) => {
+    const r = document.createElement('div'); r.className = 'mtRow';
+    const g = document.createElement('button'); g.className = 'mtGo'; g.innerHTML = iconHTML; const sp = document.createElement('span'); sp.textContent = name; g.appendChild(sp);
+    if (key) g.setAttribute('aria-pressed', tool === key);
+    g.onclick = onGo; r.appendChild(g);
+    if (key){ const st = document.createElement('button'); st.className = 'mtStar' + (favs.includes(key) ? ' on' : ''); st.textContent = favs.includes(key) ? '★' : '☆'; st.title = 'Siempre visible';
+      st.onclick = () => { toggleFav(key); buildMobTools(); }; r.appendChild(st); }
+    L.appendChild(r);
+  };
+  const section = t => { const h = document.createElement('h4'); h.textContent = t; L.appendChild(h); };
+  const close = () => { $('mobTools').hidden = true; };
+  const basics = [...document.querySelectorAll('#tools > [data-tool]')].map(b => b.dataset.tool);
+  if (basics.length){ section('Básicas'); basics.forEach(k => { const src = document.querySelector('#tools > [data-tool="' + k + '"]'); row(src.innerHTML, (TOOLS[k] && TOOLS[k].name) || src.title, () => { setTool(k); close(); }, k); }); }
+  GROUPS.forEach(g => {
+    section(g.name);
+    g.tools.forEach(k => { const src = pool.querySelector('[data-tool="' + k + '"]'); if (!src) return; row(src.innerHTML, (TOOLS[k] && TOOLS[k].name) || src.title, () => { setTool(k); close(); }, k); });
+  });
+  const acts = [...document.querySelectorAll('#tools [data-act]')];
+  if (acts.length){ section('Acciones'); acts.forEach(b => row(b.innerHTML, b.title || b.getAttribute('aria-label') || '', () => { close(); b.click(); })); }
+}
+$('mobToolsBtn').onclick = () => { buildMobTools(); $('mobTools').hidden = false; };
+$('mobToolsClose').onclick = () => { $('mobTools').hidden = true; };
 
 /* ---------- Inicio ---------- */
 if (!PANE && !watch.includes(state.sym)) state.sym = watch[0];
