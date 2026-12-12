@@ -106,6 +106,7 @@ body.gridMode{display:flex;flex-direction:column;height:100%}
 #favBtns button{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;border-radius:7px;color:var(--muted)}
 #favBtns button:hover{color:var(--text);background:var(--bg)}
 #favBtns button.dragging{opacity:.35}
+#tools [aria-disabled="true"],#favBtns [aria-disabled="true"]{opacity:.35}
 #favBtns button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
 #favBtns svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .tools .sep{min-height:1px;cursor:grab}
@@ -402,9 +403,10 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   body.mobMenu .top .btns .ghost{padding:8px 12px;font-size:13.5px}
   .tools{display:none !important}
   .layout{grid-template-rows:minmax(0,1fr) !important}
-  #favBar,#favBar[hidden]{display:flex !important;position:absolute !important;left:6px !important;top:6px !important;right:auto;padding:2px;border-radius:10px;max-width:calc(100% - 90px);overflow-x:auto;scrollbar-width:none}
+  #favBar,#favBar[hidden]{display:flex !important;flex-direction:column;position:absolute !important;left:6px !important;top:6px !important;right:auto;padding:2px;border-radius:10px;max-height:calc(100% - 90px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
   #favBar .grip{display:none}
-  #favBtns{flex-wrap:nowrap}
+  #favBtns{flex-direction:column;flex-wrap:nowrap}
+  #mobToolsBtn{width:38px;padding:0 !important;justify-content:center}
   #favBtns button{width:38px;height:36px;flex:none}
   #mobToolsBtn{height:36px;padding:0 10px;border:0;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:13px;flex:none}
   #mobTools{position:fixed;left:0;right:0;bottom:0;height:78dvh;z-index:60;background:var(--surface);border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -12px 40px rgba(0,0,0,.45);display:flex;flex-direction:column}
@@ -519,6 +521,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <button data-act="lockall" title="Bloquear todos los dibujos"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button>
     <button data-act="redo" title="Rehacer (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
     <button data-act="undo" title="Deshacer (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button data-act="delsel" title="Borrar el dibujo seleccionado (Supr)"><svg viewBox="0 0 24 24"><path d="M5 5h10l4 4v10H5z"/><path d="M9 10l6 6M15 10l-6 6"/></svg></button>
     <button data-act="clear" title="Borrar todos los dibujos de este activo"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </nav>
 
@@ -538,7 +541,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
       <button id="rpExit" class="ghost" title="Salir de la repetición y volver al tiempo real">Salir</button>
     </div>
     <button id="sideTog" title="Ocultar el panel de activos">›</button>
-    <div id="favBar" hidden><span class="grip" title="Arrastra para mover">⠿</span><button id="mobToolsBtn" class="mobOnly" title="Todas las herramientas" aria-label="Todas las herramientas">✎ ▾</button><div id="favBtns"></div></div>
+    <div id="favBar" hidden><span class="grip" title="Arrastra para mover">⠿</span><button id="mobToolsBtn" class="mobOnly" title="Todas las herramientas" aria-label="Todas las herramientas">✎</button><div id="favBtns"></div></div>
     <div id="selBar" hidden>
       <span id="selName"></span>
       <input type="color" id="selColor" title="Color">
@@ -1437,7 +1440,8 @@ function histGo(back){
 }
 function updUndo(){
   const h = H0(), u = document.querySelector('[data-act="undo"]'), r = document.querySelector('[data-act="redo"]');
-  if (u) u.disabled = !h.past.length; if (r) r.disabled = !h.future.length;
+  // sin «disabled», para que igual se puedan marcar como favoritas con clic derecho
+  if (u) u.setAttribute('aria-disabled', !h.past.length); if (r) r.setAttribute('aria-disabled', !h.future.length);
 }
 let uidN = Date.now();
 const uid = () => (uidN++).toString(36);
@@ -2389,7 +2393,7 @@ function openFly(g, anchor){
     b.oncontextmenu = e => { e.preventDefault(); toggleFav(t); openFly(g, anchor); openFly(g, anchor); };
     fly.appendChild(b);
   });
-  const note = document.createElement('div'); note.className = 'fnote'; note.textContent = 'Clic derecho: añadir o quitar de favoritas'; fly.appendChild(note);
+  const note = document.createElement('div'); note.className = 'fnote'; note.textContent = 'Clic derecho: añadir o quitar de favoritas (también imán, deshacer, borrar…)'; fly.appendChild(note);
   const r = anchor.getBoundingClientRect();
   fly.hidden = false;
   fly.style.left = (r.right + 6) + 'px';
@@ -2419,10 +2423,20 @@ document.querySelectorAll('#tools [data-tool]').forEach(b => b.onclick = () => s
 })();
 /* Barra de favoritas: clic derecho sobre una herramienta para añadirla o quitarla; se mueve desde el asa ⠿ */
 let favs = LS.get('mt.favs', ['trend', 'h', 'fib', 'ew5', 'long', 'short']), favShow = LS.get('mt.favShow', true), favPos = LS.get('mt.favPos', { x: 70, y: 10 });
-let favDragK = null;
+let favDragK = null, favObs = [];
 function renderFavs(){
   const box = $('favBtns'); box.innerHTML = '';
+  favObs.forEach(o => o.disconnect()); favObs = [];
   favs.forEach(k => {
+    if (k.startsWith('act:')){   // acciones (imán, deshacer, borrar…) como favoritas: repiten el botón original
+      const src = document.querySelector('#tools [data-act="' + k.slice(4) + '"]'); if (!src) return;
+      const b = document.createElement('button'); b.dataset.favact = k.slice(4); b.title = src.title; b.innerHTML = src.innerHTML;
+      const sync = () => { b.setAttribute('aria-pressed', src.getAttribute('aria-pressed') === 'true'); b.setAttribute('aria-disabled', src.getAttribute('aria-disabled') === 'true'); };
+      sync(); const ob = new MutationObserver(sync); ob.observe(src, { attributes: true, attributeFilter: ['aria-pressed', 'aria-disabled'] }); favObs.push(ob);
+      b.onclick = () => src.click();
+      b.oncontextmenu = e => { e.preventDefault(); toggleFav(k); };
+      box.appendChild(b); return;
+    }
     const src = document.querySelector('#toolPool [data-tool="' + k + '"]'); if (!src) return;
     const b = document.createElement('button'); b.dataset.tool = k; b.title = src.title; b.innerHTML = src.innerHTML;
     b.setAttribute('aria-pressed', tool === k); b.onclick = () => setTool(k);
@@ -2448,9 +2462,11 @@ function toggleFav(k){
   const i = favs.indexOf(k);
   if (i >= 0) favs.splice(i, 1); else favs.push(k);
   LS.set('mt.favs', favs); renderFavs();
-  toast((TOOLS[k] ? TOOLS[k].name : k) + (i >= 0 ? ' quitada de favoritas' : ' añadida a favoritas'));
+  const actSrc = k.startsWith('act:') && document.querySelector('#tools [data-act="' + k.slice(4) + '"]');
+  toast((TOOLS[k] ? TOOLS[k].name : actSrc ? actSrc.title.split(' (')[0].split(':')[0] : k) + (i >= 0 ? ' quitada de favoritas' : ' añadida a favoritas'));
 }
 document.querySelectorAll('#tools [data-tool]').forEach(b => b.oncontextmenu = e => { e.preventDefault(); toggleFav(b.dataset.tool); });
+document.querySelectorAll('#tools [data-act]').forEach(b => { if (b.dataset.act !== 'favs') b.oncontextmenu = e => { e.preventDefault(); toggleFav('act:' + b.dataset.act); }; });
 // la barra de favoritas nunca queda fuera de la vista (ventana más chica, otro panel, móvil)
 function placeFav(){
   const bar = $('favBar'), r = $('wrap').getBoundingClientRect();
@@ -2480,6 +2496,7 @@ magBtn.setAttribute('aria-pressed', magnet);
 magBtn.onclick = () => { magnet = !magnet; LS.set('mt.magnet', magnet); magBtn.setAttribute('aria-pressed', magnet); toast(magnet ? 'Imán activado' : 'Imán desactivado'); };
 document.querySelector('[data-act="undo"]').onclick = () => histGo(true);
 document.querySelector('[data-act="redo"]').onclick = () => histGo(false);
+{ const ds = document.querySelector('#tools [data-act="delsel"]'); ds.onclick = () => { if (selected()) deleteSelected(); else toast('Primero seleccioná un dibujo.'); }; }
 document.querySelector('[data-act="clear"]').onclick = () => {
   if (!symDraw().length) return;
   if (confirm('¿Borrar todos los dibujos de ' + state.sym + '?')) { drawings[state.sym] = []; saveDraw(); renderPriceLines(); select(null); }
@@ -3915,11 +3932,13 @@ $('mobMenuBtn').onclick = () => document.body.classList.toggle('mobMenu');
 document.addEventListener('pointerdown', e => { if (document.body.classList.contains('mobMenu') && !e.target.closest('.btns, #mobMenuBtn, dialog')) document.body.classList.remove('mobMenu'); });
 function buildMobTools(){
   const L = $('mobToolsList'); L.innerHTML = '';
-  const row = (iconHTML, name, onGo, key) => {
+  const row = (iconHTML, name, onGo, key, favKey, srcBtn) => {
     const r = document.createElement('div'); r.className = 'mtRow';
     const g = document.createElement('button'); g.className = 'mtGo'; g.innerHTML = iconHTML; const sp = document.createElement('span'); sp.textContent = name; g.appendChild(sp);
     if (key) g.setAttribute('aria-pressed', tool === key);
+    if (srcBtn) g.setAttribute('aria-pressed', srcBtn.getAttribute('aria-pressed') === 'true');
     g.onclick = onGo; r.appendChild(g);
+    key = key || favKey;
     if (key){ const st = document.createElement('button'); st.className = 'mtStar' + (favs.includes(key) ? ' on' : ''); st.textContent = favs.includes(key) ? '★' : '☆'; st.title = 'Siempre visible';
       st.onclick = () => { toggleFav(key); buildMobTools(); }; r.appendChild(st); }
     L.appendChild(r);
@@ -3933,7 +3952,7 @@ function buildMobTools(){
     g.tools.forEach(k => { const src = pool.querySelector('[data-tool="' + k + '"]'); if (!src) return; row(src.innerHTML, (TOOLS[k] && TOOLS[k].name) || src.title, () => { setTool(k); close(); }, k); });
   });
   const acts = [...document.querySelectorAll('#tools [data-act]')];
-  if (acts.length){ section('Acciones'); acts.forEach(b => row(b.innerHTML, b.title || b.getAttribute('aria-label') || '', () => { close(); b.click(); })); }
+  if (acts.length){ section('Acciones'); acts.filter(b => b.dataset.act !== 'favs').forEach(b => row(b.innerHTML, (b.title || '').split(' (')[0], () => { close(); b.click(); }, null, 'act:' + b.dataset.act, b)); }
 }
 $('mobToolsBtn').onclick = () => { buildMobTools(); $('mobTools').hidden = false; };
 $('mobToolsClose').onclick = () => { $('mobTools').hidden = true; };
