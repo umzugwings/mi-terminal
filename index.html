@@ -2912,8 +2912,19 @@ const IND_SCHEMA = [
     ['showBtc', 'bool', true, 'Mostrar niveles BTC'], ['colBtc', 'color', '#2962ff', 'Color'], ['thBtc', 'int', 2, 'Grosor', 1, 5],
     ...[175676, 167898, 134943, 109765, 101575, 83366, 71509, 69000, 56750, 51585, 44100, 36425, 28963, 19126]
       .map((v, i) => ['btc' + (i + 1), 'num', v, 'Nivel ' + (i + 1), 0])
+  ]},
+  { sec: 'Niveles ETH (solo en ETHUSD de Bitstamp; mismo botón, color y grosor que los de BTC)', f: [
+    ...[1529, 1890, 2478.5, 3042, 0, 0, 0, 0, 0, 0].map((v, i) => ['eth' + (i + 1), 'num', v, 'Nivel ' + (i + 1) + (v ? '' : ' (0 = sin usar)'), 0])
   ]}
 ];
+// niveles azules según el gráfico: los de BTC en cualquier BTC, los de ETH solo en ETHUSD de Bitstamp
+const isEthBS = s => s === 'BITSTAMP:ETHUSD';
+function blueLevels(){
+  const L = [];
+  if (isBTC(state.sym)) for (let i = 1; i <= 14; i++){ if (ind['btc' + i] > 0) L.push(ind['btc' + i]); }
+  else if (isEthBS(state.sym)) for (let i = 1; i <= 10; i++){ if (ind['eth' + i] > 0) L.push(ind['eth' + i]); }
+  return L;
+}
 const IND_DEF = { on: true };
 IND_SCHEMA.forEach(s => s.f.forEach(([k, , d]) => IND_DEF[k] = d));
 let ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {}));
@@ -3159,6 +3170,8 @@ function indApply(){
   $('indBtn').setAttribute('aria-pressed', ind.on);
   $('togPaa').setAttribute('aria-pressed', ind.on && ind.showAnual);
   $('togBtc').setAttribute('aria-pressed', ind.on && ind.showBtc);
+  $('togBtc').textContent = isEthBS(state.sym) ? 'Niveles ETH' : 'Niveles BTC';
+  $('togBtc').title = isEthBS(state.sym) ? 'Mostrar u ocultar los niveles azules de ETH' : 'Mostrar u ocultar los niveles azules de BTC';
   $('togZs').setAttribute('aria-pressed', ind.on && (ind.showEma || ind.showZs));
   ['togPaa', 'togBtc', 'togZs'].forEach(id => $(id).disabled = !ind.on);
   candles.priceScale().applyOptions({});
@@ -3193,10 +3206,7 @@ candles.applyOptions({ autoscaleInfoProvider: orig => {
       for (let i = 1; i <= 10; i++) if (ind['d' + i]) L.push(R.paa - st * i);
       near(L);
     }
-    if (ind.showBtc && isBTC(state.sym)){
-      const L = []; for (let i = 1; i <= 14; i++) if (ind['btc' + i] > 0) L.push(ind['btc' + i]);
-      near(L);
-    }
+    if (ind.showBtc){ const L = blueLevels(); if (L.length) near(L); }
   }
   return { priceRange: { minValue: lo, maxValue: hi }, margins: r.margins };
 }});
@@ -3232,12 +3242,7 @@ function drawInd(pw){
   if (ind.wCurr && R.w) htf(R.w, R.w.t, xr, ind.colWCurr, 'Sem. Actual');
   if (ind.dCurr && R.d) htf(R.d, R.d.t, xr, ind.colDCurr, 'Día');
   // Niveles BTC
-  if (ind.showBtc && isBTC(state.sym)){
-    for (let i = 1; i <= 14; i++){
-      const p = ind['btc' + i]; if (!(p > 0)) continue;
-      seg(0, xr, p, ind.colBtc, ind.thBtc, false); tag(xr, p, fmt(p), ind.colBtc);
-    }
-  }
+  if (ind.showBtc) blueLevels().forEach(p => { seg(0, xr, p, ind.colBtc, ind.thBtc, false); tag(xr, p, fmt(p), ind.colBtc); });
   // Zonas de ruptura
   if (ind.showPiv){
     R.zh.forEach(z => seg(timeToX(z.t), z.end ? timeToX(z.end) : xr, z.p, z.end ? ind.colPivHR : ind.colPivH, ind.thPiv, false));
