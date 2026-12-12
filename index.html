@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Mi Terminal">
 <title>Mi Terminal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -380,6 +384,43 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   .top{gap:7px}
   .top .ctype{max-width:96px}
   #symChg{display:none}
+}
+/* ===== Teléfono: pantalla tipo app (no afecta a la PC) ===== */
+@media (max-width:820px){
+  html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+  body{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);-webkit-text-size-adjust:100%}
+  .top{flex:none;flex-wrap:wrap;gap:6px 8px;padding:6px 8px 4px;align-items:center}
+  .top>*{flex:none}
+  .top .spacer{display:none}
+  .sym{gap:6px;min-width:0}
+  #symName{font-size:14px} #symPrice{font-size:14px} #symChg{font-size:11px}
+  .tfs{flex:1 1 0;min-width:0;overflow-x:auto;flex-wrap:nowrap;padding:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tfs::-webkit-scrollbar,.btns::-webkit-scrollbar,.tools::-webkit-scrollbar,#selBar::-webkit-scrollbar{display:none}
+  .tfs button{flex:none;padding:4px 8px;font-size:13px}
+  .tfs .tfmore{flex:none;font-size:13px;padding:4px 4px}
+  .top .ctype{font-size:13px;padding:3px 4px;max-width:88px}
+  .btns{order:9;flex:1 0 100%;width:100%;overflow-x:auto;flex-wrap:nowrap;border-radius:10px;padding:2px;gap:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .btns>*{flex:none}
+  .btns .ghost{padding:5px 9px;font-size:12.5px}
+  .btns .sepv{display:none}
+  .layout{flex:1 1 auto;min-height:0;height:auto;grid-template-columns:minmax(0,1fr) !important;grid-template-rows:auto minmax(0,1fr) !important}
+  .tools{padding:1px 4px;gap:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tools button{flex:none;width:40px;height:38px}
+  .chartWrap{min-height:0;padding-bottom:env(safe-area-inset-bottom)}
+  #favBar{display:none !important}
+  #selBar{max-width:calc(100% - 12px);overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+  #selBar>*{flex:none}
+  /* panel de activos, objetos, trades y escenarios: hoja que sube desde abajo */
+  .side{position:fixed;left:0;right:0;bottom:0;height:70dvh;z-index:40;border:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -12px 40px rgba(0,0,0,.45);overflow:auto;-webkit-overflow-scrolling:touch;background:var(--surface);padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+  body.sideClosed .side{display:none}
+  #sideTog{position:fixed;z-index:41;left:10px;right:auto;bottom:calc(40px + env(safe-area-inset-bottom));width:auto;height:34px;padding:0 14px;border-radius:999px;font-size:0;background:var(--surface);box-shadow:0 4px 16px rgba(0,0,0,.35)}
+  #sideTog::before{content:'☰  Activos y más';font-size:13px;font-weight:600;color:var(--text)}
+  body:not(.sideClosed) #sideTog{bottom:calc(70dvh + 8px)}
+  body:not(.sideClosed) #sideTog::before{content:'✕  Cerrar'}
+  #watch li{padding-top:9px;padding-bottom:9px}
+  #rpBar{bottom:56px;max-width:calc(100% - 12px);overflow-x:auto}
+  #scBadge{top:6px}
+  dialog{max-height:88dvh;overflow:auto}
 }
 </style>
 </head>
@@ -1272,6 +1313,7 @@ function updateWatchRow(s){
   c.textContent = fmtPct(ch); c.className = 'c ' + (ch >= 0 ? 'up' : 'down');
 }
 function selectSym(s, remote){
+  if (typeof IS_PHONE !== 'undefined' && IS_PHONE && !sideClosed && !remote){ sideClosed = true; applySide(); }   // en el teléfono, al elegir un activo se cierra la hoja
   if (PANE && !remote) parent.postMessage({ mt: 'sym', sym: s }, '*');
   state.sym = s; LS.set('mt.state', state);
   bars = []; candles.setData([]); vol.setData([]); futS.setData([]);
@@ -3364,13 +3406,14 @@ $('treeShowAll').onclick = () => { symDraw().forEach(d => d.hidden = false); sav
 $('treeHideAll').onclick = () => { symDraw().forEach(d => d.hidden = true); select(null); saveDraw(); renderPriceLines(); };
 
 /* Abrir o cerrar el panel de activos para ganar espacio */
-let sideClosed = LS.get('mt.sideClosed', false);
+const IS_PHONE = matchMedia('(max-width:820px)').matches;
+let sideClosed = IS_PHONE ? true : LS.get('mt.sideClosed', false);   // en el teléfono el panel arranca cerrado
 function applySide(){
   document.body.classList.toggle('sideClosed', sideClosed);
   $('sideTog').textContent = sideClosed ? '‹' : '›';
   $('sideTog').title = sideClosed ? 'Mostrar el panel de activos' : 'Ocultar el panel de activos';
 }
-$('sideTog').onclick = () => { sideClosed = !sideClosed; LS.set('mt.sideClosed', sideClosed); applySide(); };
+$('sideTog').onclick = () => { sideClosed = !sideClosed; if (!IS_PHONE) LS.set('mt.sideClosed', sideClosed); applySide(); };
 applySide();
 
 /* Ventana de apariencia */
