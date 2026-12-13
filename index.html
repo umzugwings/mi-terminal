@@ -459,7 +459,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <select id="ctype" class="ctype" title="Tipo de gráfico" aria-label="Tipo de gráfico">
     <option value="candles">Velas</option><option value="hollow">Velas huecas</option><option value="bars">Barras</option>
     <option value="line">Línea</option><option value="area">Área</option><option value="ha">Heikin Ashi</option>
-    <option value="carlos">Carlos</option>
+    <option value="carlos">Carlos</option><option value="pappe">Pappe</option>
   </select>
   <div class="spacer"></div>
   <button id="mobMenuBtn" class="ghost mobOnly" aria-label="Menú">☰ Menú</button>
@@ -1129,11 +1129,18 @@ let ctype = LS.get('mt.ctype', 'candles');
 // Estilo «Carlos»: fondo gris claro, velas alcistas celestes y bajistas grises, con borde y mecha negros, sin cuadrícula
 const CARLOS = { custom: true, bg: '#d1d4dc', grad: false, grid: false, gridC: '#c3c7d0', text: '#343436',
   upBody: '#80deea', dnBody: '#787b86', upWick: '#000000', dnWick: '#000000', border: true, upBorder: '#000000', dnBorder: '#000000', vol: false };
+// Estilo «Pappe»: fondo oscuro en degradé, velas alcistas blancas y bajistas celestes, con cuerpo semitransparente y volumen
+const PAPPE = { custom: true, bg: '#2d2d2d', grad: true, bg2: '#161616', grid: false, gridC: '#2a2a2a', text: '#c8c8c8',
+  upBody: 'rgba(255,255,255,0.5)', dnBody: 'rgba(12,183,242,0.5)', upWick: '#ffffff', dnWick: '#0cb7f2', border: true, upBorder: '#ffffff', dnBorder: '#0cb7f2',
+  vol: true, volUp: 'rgba(38,166,154,0.5)', volDn: 'rgba(239,83,80,0.5)' };
+const STYLE_PRESETS = { carlos: CARLOS, pappe: PAPPE };
 function applyTheme(){
-  const L = ctype === 'carlos' ? Object.assign({}, look, CARLOS) : look, cu = L.custom;
+  const L = STYLE_PRESETS[ctype] ? Object.assign({}, look, STYLE_PRESETS[ctype]) : look, cu = L.custom;
   col = { up: cu ? L.upBody : css('--up'), dn: cu ? L.dnBody : css('--down'), draw: css('--draw'), accent: css('--accent'), muted: css('--muted') };
-  col.upV = col.up.slice(0, 7) + '55'; col.dnV = col.dn.slice(0, 7) + '55';
+  col.upV = L.volUp || col.up.slice(0, 7) + '55'; col.dnV = L.volDn || col.dn.slice(0, 7) + '55';
   col.wUp = cu ? L.upWick : col.up; col.wDn = cu ? L.dnWick : col.dn;
+  // colores sólidos (para etiquetas y copias), aunque el cuerpo sea semitransparente
+  col.upS = /^#/.test(col.up) ? col.up.slice(0, 7) : (cu ? L.upBorder : '#26a69a'); col.dnS = /^#/.test(col.dn) ? col.dn.slice(0, 7) : (cu ? L.dnBorder : '#ef5350');
   col.bOn = cu && L.border; col.bUp = L.upBorder; col.bDn = L.dnBorder;
   const gridC = cu ? L.gridC : css('--grid');
   chart.applyOptions({
@@ -1161,7 +1168,7 @@ const dispData = () => ctype === 'line' || ctype === 'area' ? bars.map(b => ({ t
 function applyChartType(){
   if (dispSeries){ chart.removeSeries(dispSeries); dispSeries = null; }
   const clear = 'rgba(0,0,0,0)';
-  if (ctype === 'candles' || ctype === 'carlos') candles.applyOptions({ upColor: col.up, downColor: col.dn, wickUpColor: col.wUp, wickDownColor: col.wDn, borderVisible: col.bOn, borderUpColor: col.bUp, borderDownColor: col.bDn });
+  if (ctype === 'candles' || STYLE_PRESETS[ctype]) candles.applyOptions({ upColor: col.up, downColor: col.dn, wickUpColor: col.wUp, wickDownColor: col.wDn, borderVisible: col.bOn, borderUpColor: col.bUp, borderDownColor: col.bDn });
   else if (ctype === 'hollow') candles.applyOptions({ upColor: clear, downColor: col.dn, borderVisible: true, borderUpColor: col.up, borderDownColor: col.dn, wickUpColor: col.wUp, wickDownColor: col.wDn });
   else candles.applyOptions({ upColor: clear, downColor: clear, wickUpColor: clear, wickDownColor: clear, borderVisible: false });
   const common = { priceLineVisible: false, lastValueVisible: false };
@@ -1931,7 +1938,7 @@ function paint(d, isSel, pw){
     patBars(d).forEach((b, k) => {
       const x = timeToX(patT(d, k)), yo = Y(b.o), yc = Y(b.c), yh = Y(b.h), yl = Y(b.l);
       if (x == null || yo == null || yc == null) return;
-      const up = b.c >= b.o, base = (up ? col.up : col.dn).slice(0, 7);
+      const up = b.c >= b.o, base = up ? col.upS : col.dnS;
       ctx.strokeStyle = base; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, yh); ctx.lineTo(x, yl); ctx.stroke();
       ctx.fillStyle = base + '40'; ctx.fillRect(x - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
       ctx.strokeRect(x - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
@@ -3303,9 +3310,10 @@ function drawCountdown(pw){
   const txt = hh >= 24 ? Math.floor(hh / 24) + 'd ' + p2(hh % 24) + 'h' : (hh ? p2(hh) + ':' : '') + p2(mm) + ':' + p2(ss);
   ctx.font = '12px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const w = ctx.measureText(txt).width + 10, x = pw + 1, yy = y + 21;
-  ctx.fillStyle = b.close >= b.open ? col.up : col.dn;
-  ctx.fillRect(x, yy - 9, Math.max(w, W - pw - 2), 18);
-  ctx.fillStyle = '#ffffff'; ctx.fillText(txt, x + 5, yy);
+  const fc = b.close >= b.open ? col.upS : col.dnS;
+  ctx.fillStyle = fc; ctx.fillRect(x, yy - 9, Math.max(w, W - pw - 2), 18);
+  const rgb = parseInt(fc.slice(1, 7), 16), lum = ((rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114) / 1000;
+  ctx.fillStyle = lum > 170 ? '#131722' : '#ffffff'; ctx.fillText(txt, x + 5, yy);   // texto oscuro sobre fondo claro
 }
 
 /* Botón y ajustes */
