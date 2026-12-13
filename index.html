@@ -1267,7 +1267,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 17:05';
+const APP_VER = '13/12/2026 17:15';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3169,12 +3169,12 @@ const IND_SCHEMA = [
     ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
   ]},
   { sec: 'Swing: general', f: [
-    ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
-    ['swLast', 'int', 5, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
+    ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn15', 'bool', true, 'Usar en 15M'], ['swOn1', 'bool', true, 'Usar en 1H'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
+    ['swLast2', 'int', 15, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
     ['swAlert', 'bool', true, 'Avisar con sonido cuando aparece un trade nuevo'],
     ['swColL', 'color', '#26a69a', 'Color largos / objetivo'], ['swColS', 'color', '#ef5350', 'Color cortos / stop']
   ]},
-  ...[['sw4', 'Swing 4H', 1.5, 2, 6], ['swD', 'Swing diario', 2, 2.5, 5]].map(([p, name, atr, rr, pb]) => ({ sec: name + ' (configuración)', f: [
+  ...[['sw15', 'Swing 15M', 1, 2, 8], ['sw1', 'Swing 1H', 1.2, 2, 6], ['sw4', 'Swing 4H', 1.5, 2, 6], ['swD', 'Swing diario', 2, 2.5, 5]].map(([p, name, atr, rr, pb]) => ({ sec: name + ' (configuración)', f: [
     [p + 'Long', 'bool', true, 'Operar largos'], [p + 'Short', 'bool', true, 'Operar cortos'],
     [p + 'Trend', 'int', 200, 'EMA de tendencia (largos solo arriba, cortos solo abajo)', 20, 500],
     [p + 'UseFast', 'bool', true, 'Exigir que la EMA media también esté a favor'], [p + 'Fast', 'int', 50, 'EMA media', 5, 300],
@@ -3318,7 +3318,8 @@ function calcRsi(){
 }
 /* ---------- Swing: tendencia + retroceso + gatillo, stop por ATR y objetivo en R ---------- */
 let swCache = { key: '', res: null }, swLastSeen = null;
-function swPrefix(){ return state.tf === '4h' && ind.swOn4 ? 'sw4' : state.tf === '1d' && ind.swOnD ? 'swD' : null; }
+const SW_TF = { '15m': ['sw15', 'swOn15', '15M'], '1h': ['sw1', 'swOn1', '1H'], '4h': ['sw4', 'swOn4', '4H'], '1d': ['swD', 'swOnD', 'diario'] };
+function swPrefix(){ const t = SW_TF[state.tf]; return t && ind[t[1]] ? t[0] : null; }
 function swEma(C, len){ const a = 2 / (len + 1), o = new Array(C.length).fill(NaN); let e = NaN; for (let i = 0; i < C.length; i++){ e = isNaN(e) ? C[i] : a * C[i] + (1 - a) * e; if (i >= len - 1) o[i] = e; } return o; }
 function swRsi(C, L){ const n = C.length, r = new Array(n).fill(NaN); let up = 0, dn = 0;
   for (let i = 1; i < n; i++){ const ch = C[i] - C[i - 1], u = Math.max(ch, 0), d = Math.max(-ch, 0);
@@ -3330,7 +3331,7 @@ function swAtr(L){ const n = bars.length, o = new Array(n).fill(NaN); let a = Na
 function swCalc(){
   const p = swPrefix(); if (!p || bars.length < 60) return null;
   const P = k => ind[p + k], n = bars.length;
-  const key = [state.sym, state.tf, n, bars[0].time, bars[n - 1].time, bars[n - 1].close, bars[n - 1].high, bars[n - 1].low, ...Object.keys(IND_DEF).filter(k => k.startsWith(p)).map(k => ind[k])].join('|');
+  const key = [state.sym, state.tf, n, bars[0].time, bars[n - 1].time, bars[n - 1].close, bars[n - 1].high, bars[n - 1].low, ...Object.keys(IND_DEF).filter(k => k.startsWith(p) && /^[A-Z]/.test(k.slice(p.length))).map(k => ind[k])].join('|');
   if (swCache.key === key) return swCache.res;
   const C = bars.map(b => b.close), eT = swEma(C, P('Trend')), eF = swEma(C, P('Fast')), eP = swEma(C, P('Pb')), rsi = swRsi(C, P('RsiLen')), atr = swAtr(14);
   const lv = P('RsiLv'), trig = P('Trig'), pbN = P('PbBars'), mx = P('MaxBars');
@@ -3388,12 +3389,12 @@ function swDraw(pw){
     lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
   };
   if (!R){
-    if (ind.swStats) box([['Swing: solo funciona en ' + [ind.swOn4 && '4H', ind.swOnD && 'diario'].filter(Boolean).join(' y ') + '.', css('--muted')]], 8, 8);
+    if (ind.swStats) { const on = Object.values(SW_TF).filter(t => ind[t[1]]).map(t => t[2]); box([[on.length ? 'Swing: solo funciona en ' + (on.length > 1 ? on.slice(0, -1).join(', ') + ' y ' + on.at(-1) : on[0]) + '.' : 'Swing: no hay temporalidades activadas.', css('--muted')]], 8, 8); }
     return;
   }
   const cL = ind.swColL, cS = ind.swColS, X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
   const bw = Math.max(4, (X(bars.length - 1) - X(Math.max(0, bars.length - 11))) / 10);
-  const list = ind.swLast > 0 ? R.trades.slice(-ind.swLast) : R.trades;
+  const list = ind.swLast2 > 0 ? R.trades.slice(-ind.swLast2) : R.trades;
   ctx.save();
   for (const t of list){
     const x1 = X(t.i); if (x1 == null) continue;
@@ -3436,7 +3437,7 @@ function swDraw(pw){
   }
   ctx.restore();
   if (ind.swStats){
-    const S = R.stats, tfn = R.p === 'sw4' ? '4H' : 'diario', pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
+    const S = R.stats, tfn = (Object.values(SW_TF).find(t => t[0] === R.p) || ['', '', ''])[2], pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
     const L = [['Swing ' + tfn + ' · ' + S.n + ' trades en el historial']];
     if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas seguidas', css('--muted')]);
     const o = R.open;
