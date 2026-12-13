@@ -711,6 +711,10 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     </div>
     <div class="rowb" style="margin-top:8px"><button id="syConnect" class="ghost">Conectar</button><button id="syNow" class="ghost">Sincronizar ahora</button><button id="syOff" class="ghost del">Desconectar</button></div>
     <p id="syStatus"></p>
+    <h3>Diagnóstico</h3>
+    <p id="diagVer"></p>
+    <pre id="diagLog" style="max-height:160px;overflow:auto;font-size:11px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;margin:6px 0 0"></pre>
+    <div class="rowb" style="margin-top:6px"><button id="diagCopy" class="ghost">Copiar diagnóstico</button></div>
     <h3>Varios gráficos a la vez</h3>
     <div class="rowb" id="layBtns"></div>
     <p>Cada gráfico tiene su propio activo y temporalidad. Los dibujos y alertas se comparten.</p>
@@ -1194,7 +1198,13 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const setStatus = t => { $('status').textContent = t; $('status').hidden = !t; };
+const APP_VER = '13/12/2026 02:10';
+// registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
+const diag = [];
+const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
+addEventListener('error', e => { if (!/ResizeObserver/.test(e.message)) dlog('Error: ' + e.message + (e.lineno ? ' (línea ' + e.lineno + ')' : '')); });
+addEventListener('unhandledrejection', e => dlog('Error: ' + ((e.reason && e.reason.message) || e.reason)));
+const setStatus = t => { $('status').textContent = t; $('status').hidden = !t; if (t) dlog(t); };
 
 /* Más historial: al acercarse al borde izquierdo se cargan velas anteriores */
 const MAX_BARS = 50000;
@@ -1224,6 +1234,7 @@ async function load(retry){
   if (replay) rpStop();
   const { sym, tf } = state, seq = ++loadSeq;
   if (!retry) loadTries = 0;
+  dlog('Pidiendo ' + dispName(sym) + ' ' + tf + (retry ? ' (reintento ' + loadTries + ')' : ''));
   noMoreOld = false; loadingOld = false;
   setStatus('Cargando ' + dispName(sym) + '…');
   // si en 15 segundos no llegó nada, se vuelve a pedir solo
@@ -1240,6 +1251,7 @@ async function load(retry){
     return;
   }
   clearTimeout(loadWatch);
+  dlog('Cargado ' + dispName(sym) + ' ' + tf + ': ' + bars.length + ' velas (' + provFor(sym).name + ')');
   const prec = precFor(bars.at(-1).close);
   candles.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec } });
   candles.setData(bars); updFuture();
@@ -1248,7 +1260,9 @@ async function load(retry){
   ts.setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + (ind.on ? ind.right + 18 : 8) });
   setStatus('');
   // cada paso por separado: si uno falla, el gráfico igual queda cargado
-  [renderPriceLines, updateHeader, openKline, indApply, () => loadDaily(sym), H0, updUndo, renderTrades, renderScen].forEach(f => { try { f(); } catch (err) { console.warn(err); } });
+  [renderPriceLines, updateHeader, openKline, indApply, () => loadDaily(sym), H0, updUndo, renderTrades, renderScen].forEach(f => { try { f(); } catch (err) { dlog('Falla al dibujar: ' + err.message); } });
+  // control: si el gráfico quedó sin velas aunque llegaron, se vuelven a poner
+  setTimeout(() => { try { if (seq === loadSeq && bars.length && candles.data && candles.data().length === 0){ dlog('Gráfico vacío: se vuelven a poner las velas'); candles.setData(bars); vol.setData(bars.map(volBar)); updFuture(); indApply(); } } catch {} }, 1500);
   if (afterLoad){ const cb = afterLoad; afterLoad = null; setTimeout(cb, 60); }
   // más historial de entrada: se piden velas anteriores en segundo plano
   (async () => { for (let k = 0; k < 4; k++){ await new Promise(r => setTimeout(r, 400)); if (seq !== loadSeq || replay || noMoreOld) return; await loadOlder(); } })();
@@ -3895,6 +3909,8 @@ $('moreBtn').onclick = () => {
   $('moreDlg').showModal();
 };
 $('moreClose').onclick = () => $('moreDlg').close();
+$('moreBtn').addEventListener('click', () => { $('diagVer').textContent = 'Versión ' + APP_VER + ' · ' + (location.protocol === 'file:' ? 'archivo en la PC' : location.host) + ' · ' + (navigator.userAgent.match(/iPhone|iPad|Android|Windows|Mac/) || ['?'])[0]; $('diagLog').textContent = diag.slice().reverse().join('\n') || 'Sin novedades.'; });
+$('diagCopy').onclick = async () => { const t = $('diagVer').textContent + '\n' + diag.join('\n'); try { await navigator.clipboard.writeText(t); toast('Diagnóstico copiado. Pegámelo en el chat.'); } catch { toast('No se pudo copiar; mandame una captura.'); } };
 // sincronización: estado en la cabecera y formulario en «Más»
 Sync.on((st, m) => {
   const b = $('syncBtn'); if (!b) return;
