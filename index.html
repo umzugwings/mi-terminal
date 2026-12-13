@@ -165,8 +165,9 @@ body.sideClosed .side{display:none}
 .tools svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
 .chartWrap{position:relative;min-width:0;min-height:0;background:var(--surface)}
-#chart,#overlay{position:absolute;inset:0}
-#chart{z-index:0;isolation:isolate}
+#chart,#overlay,#heat{position:absolute;inset:0}
+#heat{z-index:0;pointer-events:none}
+#chart{z-index:1;isolation:isolate}
 #overlay{z-index:5}
 [hidden]{display:none!important}
 #overlay{pointer-events:none;touch-action:none}
@@ -470,6 +471,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togZs" class="ghost tog" title="Mostrar u ocultar la EMA y los techos y suelos ZS">EMA y Pivotes</button>
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
+  <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades</button>
   <span class="sepv"></span>
   <button id="replayBtn" class="ghost tog" title="Modo repetición: volver a una vela del pasado y avanzar vela a vela">Repetición</button>
@@ -528,6 +530,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   </nav>
 
   <section class="chartWrap" id="wrap">
+    <canvas id="heat"></canvas>
     <div id="chart"></div>
     <canvas id="overlay"></canvas>
     <div id="hint" hidden></div>
@@ -1129,7 +1132,7 @@ const volBar = b => ({ time: b.time, value: b.volume, color: b.close >= b.open ?
 const LOOK_DEF = { custom: false, bg: '#131722', grad: false, bg2: '#0b0e14', grid: true, gridC: '#232836', text: '#b2b5be',
   upBody: '#26a69a', dnBody: '#ef5350', upWick: '#26a69a', dnWick: '#ef5350', border: false, upBorder: '#26a69a', dnBorder: '#ef5350', vol: true };
 let look = Object.assign({}, LOOK_DEF, LS.get('mt.look', {}));
-let ctype = LS.get('mt.ctype', 'candles');
+let ctype = LS.get('mt.ctype', 'candles'), chartBg = '';
 // Estilo «Carlos»: fondo gris claro, velas alcistas celestes y bajistas grises, con borde y mecha negros, sin cuadrícula
 const CARLOS = { custom: true, bg: '#d1d4dc', grad: false, grid: false, gridC: '#c3c7d0', text: '#343436',
   upBody: '#80deea', dnBody: '#787b86', upWick: '#000000', dnWick: '#000000', border: true, upBorder: '#000000', dnBorder: '#000000', vol: false };
@@ -1147,12 +1150,14 @@ function applyTheme(){
   col.upS = /^#/.test(col.up) ? col.up.slice(0, 7) : (cu ? L.upBorder : '#26a69a'); col.dnS = /^#/.test(col.dn) ? col.dn.slice(0, 7) : (cu ? L.dnBorder : '#ef5350');
   col.bOn = cu && L.border; col.bUp = L.upBorder; col.bDn = L.dnBorder;
   const gridC = cu ? L.gridC : css('--grid');
+  chartBg = cu ? (L.grad ? 'linear-gradient(' + L.bg + ',' + L.bg2 + ')' : L.bg) : css('--surface');
   chart.applyOptions({
     layout: { background: cu ? (L.grad ? { type: 'gradient', topColor: L.bg, bottomColor: L.bg2 } : { type: 'solid', color: L.bg }) : { type: 'solid', color: css('--surface') },
               textColor: cu ? L.text : col.muted },
     grid: { vertLines: { color: gridC, visible: L.grid }, horzLines: { color: gridC, visible: L.grid } }
   });
   vol.applyOptions({ visible: L.vol });
+  if (typeof applyHeatBg === 'function') applyHeatBg();
   applyChartType();
   if (bars.length) vol.setData(bars.map(volBar));
   renderPriceLines();
@@ -1195,10 +1200,11 @@ new ResizeObserver(([e]) => {
   const dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const hc = $('heat'); hc.width = W * dpr; hc.height = H * dpr; hc.style.width = W + 'px'; hc.style.height = H + 'px'; heatKey = '';
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 02:10';
+const APP_VER = '13/12/2026 02:40';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1233,7 +1239,7 @@ const cleanBars = b => { const m = new Map(); (b || []).forEach(x => { if (x && 
 async function load(retry){
   if (replay) rpStop();
   const { sym, tf } = state, seq = ++loadSeq;
-  if (!retry) loadTries = 0;
+  if (!retry){ loadTries = 0; if (bars.length) rememberView(); }
   dlog('Pidiendo ' + dispName(sym) + ' ' + tf + (retry ? ' (reintento ' + loadTries + ')' : ''));
   noMoreOld = false; loadingOld = false;
   setStatus('Cargando ' + dispName(sym) + '…');
@@ -1257,7 +1263,8 @@ async function load(retry){
   candles.setData(bars); updFuture();
   if (dispSeries) dispSeries.setData(dispData());
   vol.setData(bars.map(volBar));
-  ts.setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + (ind.on ? ind.right + 18 : 8) });
+  if (viewKeep && viewKeep.w > 5){ const to = bars.length - 1 + viewKeep.gap; ts.setVisibleLogicalRange({ from: to - viewKeep.w, to }); }
+  else ts.setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + (ind.on ? ind.right + 18 : 8) });
   setStatus('');
   // cada paso por separado: si uno falla, el gráfico igual queda cargado
   [renderPriceLines, updateHeader, openKline, indApply, () => loadDaily(sym), H0, updUndo, renderTrades, renderScen].forEach(f => { try { f(); } catch (err) { dlog('Falla al dibujar: ' + err.message); } });
@@ -1390,7 +1397,10 @@ function updateWatchRow(s){
   const ch = (L.c - L.o) / L.o * 100, c = li.querySelector('.c');
   c.textContent = fmtPct(ch); c.className = 'c ' + (ch >= 0 ? 'up' : 'down');
 }
+let viewKeep = null;   // cuántas velas se ven y el espacio a la derecha: se mantiene al cambiar de activo
+const rememberView = () => { try { const r = ts.getVisibleLogicalRange(); if (r && bars.length) viewKeep = { w: r.to - r.from, gap: r.to - (bars.length - 1) }; } catch {} };
 function selectSym(s, remote){
+  rememberView();
   if (typeof IS_PHONE !== 'undefined' && IS_PHONE && !sideClosed && !remote){ sideClosed = true; applySide(); }   // en el teléfono, al elegir un activo se cierra la hoja
   if (PANE && !remote) parent.postMessage({ mt: 'sym', sym: s }, '*');
   state.sym = s; LS.set('mt.state', state);
@@ -2093,7 +2103,88 @@ function drawXh(pw, ph){
   }
   ctx.restore();
 }
-(function frame(){ try { drawOverlay(); } catch {} requestAnimationFrame(frame); })();
+/* ---------- Mapa de liquidez ----------
+   Cada vela «abre» posiciones apalancadas en su precio medio, en proporción a su volumen.
+   Sus liquidaciones quedan por debajo (largos) y por encima (cortos) a 1/apalancamiento de distancia.
+   Esas zonas se acumulan con el tiempo y, si el precio pasa por ellas, se consideran liquidadas y se borran.
+   Se dibuja debajo de las velas, de violeta (poca) a amarillo (mucha liquidez). */
+let heatKey = '', heatDirty = true, heatGrid = null, heatSig = '';
+function applyHeatBg(){
+  const on = !!ind.showLiq;
+  $('wrap').style.background = on ? chartBg : '';
+  if (on) chart.applyOptions({ layout: { background: { type: 'solid', color: 'rgba(0,0,0,0)' } } });
+  else if (!on && $('wrap').dataset.heat === '1'){ $('wrap').dataset.heat = ''; applyTheme(); return; }
+  $('wrap').dataset.heat = on ? '1' : '';
+  if (!on){ const hc = $('heat'), hx = hc.getContext('2d'); hx.clearRect(0, 0, hc.width, hc.height); }
+  heatKey = '';
+}
+function heatCompute(){
+  const n = bars.length; if (n < 20) return null;
+  const i0 = Math.max(0, n - ind.liqLook), B = ind.liqBins;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = i0; i < n; i++){ if (bars[i].low < lo) lo = bars[i].low; if (bars[i].high > hi) hi = bars[i].high; }
+  lo *= 0.88; hi *= 1.12;
+  const step = (hi - lo) / B, act = new Float32Array(B), cols = new Array(n);
+  const levs = [[10, ind.liqL10, 0.4], [25, ind.liqL25, 0.3], [50, ind.liqL50, 0.2], [100, ind.liqL100, 0.1]].filter(l => l[1]);
+  let avgV = 0; for (let i = i0; i < n; i++) avgV += bars[i].volume || 0; avgV = avgV / (n - i0) || 1;
+  const bin = p => Math.floor((p - lo) / step);
+  for (let i = i0; i < n; i++){
+    const b = bars[i];
+    if (ind.liqSweep){ const a = Math.max(0, bin(b.low)), z = Math.min(B - 1, bin(b.high)); for (let k = a; k <= z; k++) act[k] = 0; }
+    const p = (b.high + b.low + b.close) / 3, v = Math.min(6, (b.volume || 0) / avgV);
+    levs.forEach(([L, , w]) => {
+      const dl = bin(p * (1 - 1 / L)), ds = bin(p * (1 + 1 / L));
+      if (dl >= 0 && dl < B) act[dl] += v * w;
+      if (ds >= 0 && ds < B) act[ds] += v * w;
+    });
+    cols[i] = act.slice();
+  }
+  // escala: el 98 % de los valores queda por debajo del máximo de color
+  const vals = []; for (let i = Math.max(i0, n - 400); i < n; i++) cols[i].forEach(x => { if (x > 0) vals.push(x); });
+  vals.sort((a, b) => a - b); const vmax = vals.length ? vals[Math.floor(vals.length * 0.98)] || vals.at(-1) : 1;
+  return { lo, step, B, cols, i0, vmax };
+}
+const HEAT_STOPS = [[0, [68, 1, 84]], [0.25, [59, 82, 139]], [0.5, [33, 145, 140]], [0.75, [94, 201, 98]], [1, [253, 231, 37]]];
+function heatColor(f){
+  f = Math.max(0, Math.min(1, f)); let k = 1; while (k < HEAT_STOPS.length - 1 && f > HEAT_STOPS[k][0]) k++;
+  const [fa, ca] = HEAT_STOPS[k - 1], [fb, cb] = HEAT_STOPS[k], t = (f - fa) / (fb - fa || 1);
+  return 'rgba(' + ca.map((c, j) => Math.round(c + (cb[j] - c) * t)).join(',') + ',' + ((0.06 + 0.9 * Math.pow(f, 1.4)) * ind.liqOpacity).toFixed(3) + ')';
+}
+function drawHeat(){
+  if (!ind.showLiq || !bars.length || replay) return;
+  const sig = state.sym + '|' + state.tf + '|' + bars.length + '|' + bars[0].time + '|' + bars.at(-1).time + '|' + Math.round(bars.at(-1).close * 1e6);
+  if (heatDirty || sig !== heatSig){ heatGrid = heatCompute(); heatSig = sig; heatDirty = false; heatKey = ''; }
+  const G = heatGrid; if (!G) return;
+  const r = ts.getVisibleLogicalRange(); if (!r) return;
+  let pw = W - 60, ph = H - 30; try { pw = ts.width(); ph = H - ts.height(); } catch {}
+  const y0 = Y(G.lo), y1 = Y(G.lo + G.step);
+  const key = [r.from.toFixed(2), r.to.toFixed(2), y0 && y0.toFixed(1), y1 && y1.toFixed(1), W, H, mainFrac, sig].join('|');
+  if (key === heatKey) return; heatKey = key;
+  const hc = $('heat'), hx = hc.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  hx.setTransform(dpr, 0, 0, dpr, 0, 0); hx.clearRect(0, 0, W, H);
+  if (y0 == null || y1 == null) return;
+  hx.save(); hx.beginPath(); hx.rect(0, 0, pw, ph * mainFrac); hx.clip();
+  const ia = Math.max(G.i0, Math.floor(r.from) - 1), ib = Math.min(bars.length - 1, Math.ceil(r.to) + 1);
+  const xa = ts.logicalToCoordinate(ia), xb = ts.logicalToCoordinate(ia + 1); const sp = xa != null && xb != null ? Math.abs(xb - xa) : 4;
+  const bh = Math.max(1, Math.abs(y0 - y1));
+  for (let i = ia; i <= ib; i++){
+    const col = G.cols[i], x = ts.logicalToCoordinate(i); if (!col || x == null) continue;
+    for (let k = 0; k < G.B; k++){
+      const v = col[k]; if (v <= G.vmax * 0.07) continue;
+      const y = Y(G.lo + (k + 1) * G.step); if (y == null) continue;
+      hx.fillStyle = heatColor(v / G.vmax); hx.fillRect(x - sp / 2, y, sp + 0.6, bh + 0.6);
+    }
+  }
+  // zonas vigentes, proyectadas hacia el futuro
+  const last = G.cols[bars.length - 1], xl = ts.logicalToCoordinate(bars.length - 1);
+  if (last && xl != null) for (let k = 0; k < G.B; k++){
+    const v = last[k]; if (v <= G.vmax * 0.07) continue;
+    const y = Y(G.lo + (k + 1) * G.step); if (y == null) continue;
+    hx.fillStyle = heatColor(v / G.vmax); hx.globalAlpha = 0.55; hx.fillRect(xl + sp / 2, y, pw - xl, bh + 0.6); hx.globalAlpha = 1;
+  }
+  hx.restore();
+}
+(function frame(){ try { drawOverlay(); } catch {} try { drawHeat(); } catch {} requestAnimationFrame(frame); })();
 
 /* Distancias para saber qué dibujo se tocó */
 function segDist(px, py, a, b){
@@ -2971,6 +3062,12 @@ const IND_SCHEMA = [
     ...[175676, 167898, 134943, 109765, 101575, 83366, 71509, 69000, 56750, 51585, 44100, 36425, 28963, 19126]
       .map((v, i) => ['btc' + (i + 1), 'num', v, 'Nivel ' + (i + 1), 0])
   ]},
+  { sec: 'Mapa de liquidez (estimado con precio, volumen y apalancamiento)', f: [
+    ['showLiq', 'bool', false, 'Mostrar mapa de liquidez'], ['liqLook', 'int', 1000, 'Velas hacia atrás que se tienen en cuenta', 100, 5000],
+    ['liqBins', 'int', 180, 'Franjas de precio (más = más fino)', 40, 400],
+    ['liqL10', 'bool', true, 'Apalancamiento 10x'], ['liqL25', 'bool', true, 'Apalancamiento 25x'], ['liqL50', 'bool', true, 'Apalancamiento 50x'], ['liqL100', 'bool', true, 'Apalancamiento 100x'],
+    ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
+  ]},
   { sec: 'Niveles ETH (solo en ETHUSD de Bitstamp; mismo botón, color y grosor que los de BTC)', f: [
     ...[1529, 1890, 2478.5, 3042, 0, 0, 0, 0, 0, 0].map((v, i) => ['eth' + (i + 1), 'num', v, 'Nivel ' + (i + 1) + (v ? '' : ' (0 = sin usar)'), 0])
   ]}
@@ -3127,6 +3224,7 @@ function panesApply(){
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
   $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi);
+  $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
 
@@ -3356,6 +3454,7 @@ $('togPaa').onclick = () => indToggle(() => ind.showAnual = !ind.showAnual);
 $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
+$('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
 function buildIndDlg(){
   const body = $('indBody'); body.innerHTML = '';
