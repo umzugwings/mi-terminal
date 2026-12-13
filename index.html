@@ -483,6 +483,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
+  <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades</button>
   <span class="sepv"></span>
   <button id="replayBtn" class="ghost tog" title="Modo repetición: volver a una vela del pasado y avanzar vela a vela">Repetición</button>
@@ -1266,7 +1267,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 11:00';
+const APP_VER = '13/12/2026 16:30';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2118,6 +2119,7 @@ function drawOverlay(){
   ctx.beginPath(); ctx.rect(0, 0, pw, mainH); ctx.clip();
   if (ctype === 'volc') drawVolCandles(pw);
   drawInd(pw);
+  try { swDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3166,6 +3168,23 @@ const IND_SCHEMA = [
     ['liqL10', 'bool', true, 'Apalancamiento 10x'], ['liqL25', 'bool', true, 'Apalancamiento 25x'], ['liqL50', 'bool', true, 'Apalancamiento 50x'], ['liqL100', 'bool', true, 'Apalancamiento 100x'],
     ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
   ]},
+  { sec: 'Swing: general', f: [
+    ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
+    ['swPast', 'bool', true, 'Dibujar también los trades pasados'], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
+    ['swAlert', 'bool', true, 'Avisar con sonido cuando aparece un trade nuevo'],
+    ['swColL', 'color', '#26a69a', 'Color largos / objetivo'], ['swColS', 'color', '#ef5350', 'Color cortos / stop']
+  ]},
+  ...[['sw4', 'Swing 4H', 1.5, 2, 6], ['swD', 'Swing diario', 2, 2.5, 5]].map(([p, name, atr, rr, pb]) => ({ sec: name + ' (configuración)', f: [
+    [p + 'Long', 'bool', true, 'Operar largos'], [p + 'Short', 'bool', true, 'Operar cortos'],
+    [p + 'Trend', 'int', 200, 'EMA de tendencia (largos solo arriba, cortos solo abajo)', 20, 500],
+    [p + 'UseFast', 'bool', true, 'Exigir que la EMA media también esté a favor'], [p + 'Fast', 'int', 50, 'EMA media', 5, 300],
+    [p + 'Pb', 'int', 21, 'EMA del retroceso (zona de entrada)', 5, 200], [p + 'PbBars', 'int', pb, 'Velas para buscar el retroceso', 1, 30],
+    [p + 'Trig', 'sel', 'cualquiera', 'Gatillo de entrada', [['rsi', 'RSI vuelve a subir del nivel'], ['vela', 'Vela que rompe la anterior'], ['cualquiera', 'Cualquiera de los dos'], ['ambos', 'Los dos a la vez']]],
+    [p + 'RsiLen', 'int', 14, 'Largo del RSI', 2, 50], [p + 'RsiLv', 'num', 40, 'Nivel RSI para largos (cortos: 100 menos este)', 10, 50],
+    [p + 'Atr', 'num', atr, 'Stop: margen debajo del mínimo del retroceso (veces ATR)', 0, 6, 0.1],
+    [p + 'Rr', 'num', rr, 'Objetivo: veces el riesgo (R)', 0.5, 10, 0.1],
+    [p + 'MaxBars', 'int', 0, 'Cerrar el trade si no se resuelve en N velas (0 = nunca)', 0, 500]
+  ]})),
   { sec: 'Índice de miedo y codicia', f: [
     ['showFng', 'bool', true, 'Mostrar el medidor abajo a la izquierda']
   ]},
@@ -3297,6 +3316,146 @@ function calcRsi(){
   for (let i = 0; i < n; i++){ if (i < ML - 1) continue; let t = 0, ok = true; for (let j = i - ML + 1; j <= i; j++){ if (isNaN(r[j])){ ok = false; break; } t += r[j]; } if (ok) m[i] = t / ML; }
   return { r, m };
 }
+/* ---------- Swing: tendencia + retroceso + gatillo, stop por ATR y objetivo en R ---------- */
+let swCache = { key: '', res: null }, swLastSeen = null;
+function swPrefix(){ return state.tf === '4h' && ind.swOn4 ? 'sw4' : state.tf === '1d' && ind.swOnD ? 'swD' : null; }
+function swEma(C, len){ const a = 2 / (len + 1), o = new Array(C.length).fill(NaN); let e = NaN; for (let i = 0; i < C.length; i++){ e = isNaN(e) ? C[i] : a * C[i] + (1 - a) * e; if (i >= len - 1) o[i] = e; } return o; }
+function swRsi(C, L){ const n = C.length, r = new Array(n).fill(NaN); let up = 0, dn = 0;
+  for (let i = 1; i < n; i++){ const ch = C[i] - C[i - 1], u = Math.max(ch, 0), d = Math.max(-ch, 0);
+    if (i <= L){ up += u; dn += d; if (i === L){ up /= L; dn /= L; } else continue; } else { up = (up * (L - 1) + u) / L; dn = (dn * (L - 1) + d) / L; }
+    r[i] = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn); } return r; }
+function swAtr(L){ const n = bars.length, o = new Array(n).fill(NaN); let a = NaN, t = 0;
+  for (let i = 1; i < n; i++){ const b = bars[i], tr = Math.max(b.high - b.low, Math.abs(b.high - bars[i - 1].close), Math.abs(b.low - bars[i - 1].close));
+    if (i <= L){ t += tr; if (i === L){ a = t / L; o[i] = a; } } else { a = (a * (L - 1) + tr) / L; o[i] = a; } } return o; }
+function swCalc(){
+  const p = swPrefix(); if (!p || bars.length < 60) return null;
+  const P = k => ind[p + k], n = bars.length;
+  const key = [state.sym, state.tf, n, bars[0].time, bars[n - 1].time, bars[n - 1].close, bars[n - 1].high, bars[n - 1].low, ...Object.keys(IND_DEF).filter(k => k.startsWith(p)).map(k => ind[k])].join('|');
+  if (swCache.key === key) return swCache.res;
+  const C = bars.map(b => b.close), eT = swEma(C, P('Trend')), eF = swEma(C, P('Fast')), eP = swEma(C, P('Pb')), rsi = swRsi(C, P('RsiLen')), atr = swAtr(14);
+  const lv = P('RsiLv'), trig = P('Trig'), pbN = P('PbBars'), mx = P('MaxBars');
+  const trades = []; let open = null;
+  const start = Math.max(P('Trend'), P('Fast'), P('Pb'), 20);
+  for (let i = start; i < n; i++){
+    const b = bars[i];
+    if (open){
+      const L = open.dir > 0;
+      const hitS = L ? b.low <= open.sl : b.high >= open.sl, hitT = L ? b.high >= open.tp : b.low <= open.tp;
+      if (hitS || hitT){ open.x = i; open.exit = hitS ? open.sl : open.tp; open.res = hitS ? 'sl' : 'tp'; }
+      else if (mx > 0 && i - open.i >= mx && i < n - 1){ open.x = i; open.exit = b.close; open.res = 'tiempo'; }
+      if (open.x != null){ open.r = (open.exit - open.e) * open.dir / open.risk; trades.push(open); open = null; }
+      continue;
+    }
+    if (i >= n - 1) break;   // solo con velas cerradas: la que se está formando no da señal
+    if (isNaN(eT[i]) || isNaN(eP[i]) || isNaN(rsi[i - 1]) || isNaN(atr[i])) continue;
+    for (const dir of [1, -1]){
+      if (dir > 0 ? !P('Long') : !P('Short')) continue;
+      const up = dir > 0;
+      const trend = up ? C[i] > eT[i] && (!P('UseFast') || eF[i] > eT[i]) : C[i] < eT[i] && (!P('UseFast') || eF[i] < eT[i]);
+      if (!trend) continue;
+      let pb = false, ext = up ? Infinity : -Infinity;
+      for (let j = Math.max(0, i - pbN + 1); j <= i; j++){
+        if (up ? bars[j].low <= eP[j] : bars[j].high >= eP[j]) pb = true;
+        ext = up ? Math.min(ext, bars[j].low) : Math.max(ext, bars[j].high);
+      }
+      if (!pb) continue;
+      const lvl = up ? lv : 100 - lv;
+      const tR = up ? rsi[i - 1] < lvl && rsi[i] >= lvl : rsi[i - 1] > lvl && rsi[i] <= lvl;
+      const tV = up ? C[i] > bars[i - 1].high && C[i] > b.open && C[i] > eP[i] : C[i] < bars[i - 1].low && C[i] < b.open && C[i] < eP[i];
+      const ok = trig === 'rsi' ? tR : trig === 'vela' ? tV : trig === 'ambos' ? tR && tV : tR || tV;
+      if (!ok) continue;
+      const e = C[i], sl = ext - dir * P('Atr') * atr[i], risk = (e - sl) * dir;
+      if (!(risk > 0)) continue;
+      open = { i, dir, e, sl, tp: e + dir * P('Rr') * risk, risk, t: b.time, x: null };
+      break;
+    }
+  }
+  const done = trades, wins = done.filter(t => t.r > 0), loss = done.filter(t => t.r <= 0);
+  let streak = 0, worst = 0; done.forEach(t => { if (t.r <= 0){ streak++; worst = Math.max(worst, streak); } else streak = 0; });
+  const gw = wins.reduce((a, t) => a + t.r, 0), gl = -loss.reduce((a, t) => a + t.r, 0);
+  const res = { p, trades: open ? [...done, open] : done, open, stats: { n: done.length, win: done.length ? wins.length / done.length : 0, tot: gw - gl, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), worst } };
+  swCache = { key, res };
+  return res;
+}
+function swDraw(pw){
+  if (!ind.on || !ind.showSwing || !bars.length) return;
+  const R = swCalc();
+  const box = (lines, x, y) => {
+    ctx.font = '600 11.5px "Instrument Sans", system-ui, sans-serif';
+    const w = Math.max(...lines.map(l => ctx.measureText(l[0]).width)) + 16, h = lines.length * 16 + 8;
+    ctx.fillStyle = css('--surface') + 'e6'; ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 6) : ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+    lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
+  };
+  if (!R){
+    if (ind.swStats) box([['Swing: solo funciona en ' + [ind.swOn4 && '4H', ind.swOnD && 'diario'].filter(Boolean).join(' y ') + '.', css('--muted')]], 8, 8);
+    return;
+  }
+  const cL = ind.swColL, cS = ind.swColS, X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
+  const bw = Math.max(4, (X(bars.length - 1) - X(Math.max(0, bars.length - 11))) / 10);
+  const list = ind.swPast ? R.trades : R.trades.slice(-1);
+  ctx.save();
+  for (const t of list){
+    const x1 = X(t.i); if (x1 == null) continue;
+    let x2 = t.x != null ? X(t.x) : X(bars.length - 1) + bw * 8;
+    if (x2 == null || x2 < 0 || x1 > pw) continue;
+    x2 = Math.max(x2, x1 + bw);
+    const yE = Y(t.e), yS = Y(t.sl), yT = Y(t.tp); if (yE == null || yS == null || yT == null) continue;
+    const isOpen = t.x == null;
+    ctx.globalAlpha = isOpen ? .22 : .13;
+    ctx.fillStyle = cL; ctx.fillRect(x1, Math.min(yE, yT), x2 - x1, Math.abs(yT - yE));
+    ctx.fillStyle = cS; ctx.fillRect(x1, Math.min(yE, yS), x2 - x1, Math.abs(yS - yE));
+    ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = isOpen ? 1.6 : 1;
+    ctx.strokeStyle = css('--text') + (isOpen ? '' : '99'); ctx.beginPath(); ctx.moveTo(x1, yE); ctx.lineTo(x2, yE); ctx.stroke();
+    if (isOpen){
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = cL; ctx.beginPath(); ctx.moveTo(x1, yT); ctx.lineTo(x2, yT); ctx.stroke();
+      ctx.strokeStyle = cS; ctx.beginPath(); ctx.moveTo(x1, yS); ctx.lineTo(x2, yS); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // flecha en la vela de la señal
+    const b = bars[t.i], up = t.dir > 0, yA = Y(up ? b.low : b.high); if (yA != null){
+      const xc = x1, y0 = up ? yA + 6 : yA - 6, s = 7;
+      ctx.fillStyle = up ? cL : cS; ctx.beginPath();
+      if (up){ ctx.moveTo(xc, y0); ctx.lineTo(xc - s, y0 + s * 1.4); ctx.lineTo(xc + s, y0 + s * 1.4); }
+      else { ctx.moveTo(xc, y0); ctx.lineTo(xc - s, y0 - s * 1.4); ctx.lineTo(xc + s, y0 - s * 1.4); }
+      ctx.closePath(); ctx.fill();
+    }
+    // etiqueta del resultado
+    const lb = isOpen ? (up ? 'Largo abierto' : 'Corto abierto') : (t.r > 0 ? '+' : '') + t.r.toFixed(1) + 'R';
+    ctx.font = '600 11px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(lb).width + 8, ly = isOpen ? yE : (t.r > 0 ? yT : yS);
+    let lx = Math.min(x2 + 3, pw - tw - 2);
+    ctx.fillStyle = isOpen ? (up ? cL : cS) : t.r > 0 ? cL : cS; ctx.fillRect(lx, ly - 8, tw, 16);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(lb, lx + 4, ly);
+    if (isOpen){
+      [[t.tp, 'Objetivo ' + fmtPrice(t.tp), cL], [t.sl, 'Stop ' + fmtPrice(t.sl), cS]].forEach(([pp, tx, c]) => {
+        const yy = Y(pp); if (yy == null) return; const w2 = ctx.measureText(tx).width + 8, xx = Math.min(x2 + 3, pw - w2 - 2);
+        ctx.fillStyle = c; ctx.fillRect(xx, yy - 8, w2, 16); ctx.fillStyle = '#fff'; ctx.fillText(tx, xx + 4, yy);
+      });
+    }
+  }
+  ctx.restore();
+  if (ind.swStats){
+    const S = R.stats, tfn = R.p === 'sw4' ? '4H' : 'diario', pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
+    const L = [['Swing ' + tfn + ' · ' + S.n + ' trades en el historial']];
+    if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas seguidas', css('--muted')]);
+    const o = R.open;
+    L.push(o ? [(o.dir > 0 ? 'Largo' : 'Corto') + ' abierto en ' + fmtPrice(o.e) + ' · stop ' + fmtPrice(o.sl) + ' · objetivo ' + fmtPrice(o.tp), o.dir > 0 ? cL : cS] : ['Sin trade abierto ahora', css('--muted')]);
+    box(L, 8, 8);
+  }
+  // aviso cuando aparece un trade nuevo (no al abrir la terminal ni al cambiar de activo)
+  const k = state.sym + '|' + state.tf, last = R.open ? k + '|' + R.open.t : null;
+  if (swLastSeen === null || swLastSeen.k !== k) swLastSeen = { k, id: last };
+  else if (last && last !== swLastSeen.id){
+    swLastSeen.id = last;
+    if (ind.swAlert && !replay && R.open.i >= bars.length - 3){
+      const msg = 'Swing ' + dispName(state.sym) + ': ' + (R.open.dir > 0 ? 'largo' : 'corto') + ' en ' + fmtPrice(R.open.e);
+      try { playSound(alCfg.sound || 'beep', alCfg.rep || 2); } catch {}
+      try { titleFlash(msg); } catch {}
+      try { if (alCfg.notif && 'Notification' in window && Notification.permission === 'granted') new Notification('Mi Terminal', { body: msg }); } catch {}
+    }
+  } else if (!last) swLastSeen.id = null;
+}
 /* Paneles de abajo: squeeze y RSI se apilan debajo de las velas */
 let paneInfo = [], mainFrac = 1;
 function panesApply(){
@@ -3324,7 +3483,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -3556,6 +3715,7 @@ $('togPaa').onclick = () => indToggle(() => ind.showAnual = !ind.showAnual);
 $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
+$('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
 function buildIndDlg(){
@@ -3567,15 +3727,16 @@ function buildIndDlg(){
     s.f.forEach(([k, type, , label, min, max, step]) => {
       const row = document.createElement('label'); row.className = 'field';
       const sp = document.createElement('span'); sp.textContent = label;
-      const inp = document.createElement('input');
-      if (type === 'bool'){ inp.type = 'checkbox'; inp.checked = !!ind[k]; row.classList.add('chk'); row.append(inp, sp); }
+      const inp = document.createElement(type === 'sel' ? 'select' : 'input');
+      if (type === 'sel'){ min.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; inp.appendChild(o); }); inp.value = ind[k]; row.append(sp, inp); }
+      else if (type === 'bool'){ inp.type = 'checkbox'; inp.checked = !!ind[k]; row.classList.add('chk'); row.append(inp, sp); }
       else {
         inp.type = type === 'color' ? 'color' : 'number'; inp.value = ind[k];
         if (type !== 'color'){ if (min != null) inp.min = min; if (max != null) inp.max = max; inp.step = step || (type === 'int' ? 1 : 'any'); }
         row.append(sp, inp);
       }
       inp.onchange = () => {
-        let v = type === 'bool' ? inp.checked : type === 'color' ? inp.value : parseFloat(inp.value);
+        let v = type === 'bool' ? inp.checked : (type === 'color' || type === 'sel') ? inp.value : parseFloat(inp.value);
         if (type === 'int' || type === 'num'){
           if (isNaN(v)) v = IND_DEF[k];
           if (type === 'int') v = Math.round(v);
