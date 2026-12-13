@@ -522,6 +522,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <button data-act="lockall" title="Bloquear todos los dibujos"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button>
     <button data-act="redo" title="Rehacer (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
     <button data-act="undo" title="Deshacer (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button data-act="hideall" title="Ocultar todos los dibujos (en todos los activos). Lo que dibujes después se sigue viendo"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg></button>
     <button data-act="delsel" title="Borrar el dibujo seleccionado (Supr)"><svg viewBox="0 0 24 24"><path d="M5 5h10l4 4v10H5z"/><path d="M9 10l6 6M15 10l-6 6"/></svg></button>
     <button data-act="clear" title="Borrar todos los dibujos de este activo"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </nav>
@@ -1500,7 +1501,7 @@ let priceLines = [];
 function renderPriceLines(){
   priceLines.forEach(pl => candles.removePriceLine(pl)); priceLines = [];
   if (!bars.length) return;
-  symDraw().filter(d => d.type === 'h' && !d.hidden && scenOn(d)).forEach(d => priceLines.push(candles.createPriceLine({
+  symDraw().filter(d => d.type === 'h' && !d.hidden && !d.hideAll && scenOn(d)).forEach(d => priceLines.push(candles.createPriceLine({
     price: d.p, color: d.color || col.draw, lineWidth: Math.round(d.w || 1), lineStyle: 0, axisLabelVisible: true, title: ''
   })));
   alerts.filter(a => a.active && a.sym === state.sym).forEach(a => priceLines.push(candles.createPriceLine({
@@ -2006,9 +2007,9 @@ function drawOverlay(){
   ctx.beginPath(); ctx.rect(0, 0, pw, mainH); ctx.clip();
   drawInd(pw);
   drawDivs(pw, ph, 'price');
-  { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
+  { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
-  for (const d of symDraw()) if (!d.hidden && !(d.trade && !tradesShow) && scenOn(d)) paint(d, d.id === sel, pw);
+  for (const d of symDraw()) if (!d.hidden && !d.hideAll && !(d.trade && !tradesShow) && scenOn(d)) paint(d, d.id === sel, pw);
   if (draft) paint(draft, false, pw);
   else if (fibGuide && (tool === 'fib' || tool === 'fibext')){   // guía horizontal antes del primer clic
     const yy = Y(fibGuide.p);
@@ -2067,7 +2068,7 @@ function hitDrawing(x, y){
   const list = symDraw(), inside = [];
   for (let k = list.length - 1; k >= 0; k--){
     const d = list[k];
-    if (d.hidden || (d.trade && !tradesShow) || !scenOn(d)) continue;
+    if (d.hidden || d.hideAll || (d.trade && !tradesShow) || !scenOn(d)) continue;
     if (d.type === 'h'){ const yy = Y(d.p); if (yy != null && Math.abs(yy - y) < 6) return d; continue; }
     const P = scr(d); if (!valid(P)) continue;
     const t = d.type;
@@ -2501,6 +2502,18 @@ magBtn.setAttribute('aria-pressed', magnet);
 magBtn.onclick = () => { magnet = !magnet; LS.set('mt.magnet', magnet); magBtn.setAttribute('aria-pressed', magnet); toast(magnet ? 'Imán activado' : 'Imán desactivado'); };
 document.querySelector('[data-act="undo"]').onclick = () => histGo(true);
 document.querySelector('[data-act="redo"]').onclick = () => histGo(false);
+/* Ocultar todos los dibujos: se marcan los que existen ahora (en todos los activos); los nuevos se ven. Queda así hasta volver a tocarlo */
+{ const hb = document.querySelector('#tools [data-act="hideall"]');
+  const sync = () => { const on = LS.get('mt.hideAllOn', false); hb.setAttribute('aria-pressed', on); hb.title = on ? 'Mostrar de nuevo todos los dibujos' : 'Ocultar todos los dibujos (en todos los activos). Lo que dibujes después se sigue viendo'; };
+  hb.onclick = () => {
+    const on = !LS.get('mt.hideAllOn', false);
+    Object.values(drawings).forEach(list => (list || []).forEach(d => { if (on) d.hideAll = true; else delete d.hideAll; }));
+    LS.set('mt.hideAllOn', on); select(null); saveDraw(); renderPriceLines(); renderTree(); sync();
+    toast(on ? 'Dibujos ocultos en todos los activos. Lo que dibujes ahora se va a ver.' : 'Se muestran de nuevo todos los dibujos.');
+  };
+  sync();
+  addEventListener('storage', e => { if (e.key === 'mt.hideAllOn') sync(); });
+}
 { const ds = document.querySelector('#tools [data-act="delsel"]'); ds.onclick = () => { if (selected()) deleteSelected(); else toast('Primero seleccioná un dibujo.'); }; }
 document.querySelector('[data-act="clear"]').onclick = () => {
   if (!symDraw().length) return;
