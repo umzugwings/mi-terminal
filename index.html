@@ -1267,7 +1267,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 16:30';
+const APP_VER = '13/12/2026 17:05';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3170,7 +3170,7 @@ const IND_SCHEMA = [
   ]},
   { sec: 'Swing: general', f: [
     ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
-    ['swPast', 'bool', true, 'Dibujar también los trades pasados'], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
+    ['swLast', 'int', 5, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
     ['swAlert', 'bool', true, 'Avisar con sonido cuando aparece un trade nuevo'],
     ['swColL', 'color', '#26a69a', 'Color largos / objetivo'], ['swColS', 'color', '#ef5350', 'Color cortos / stop']
   ]},
@@ -3393,7 +3393,7 @@ function swDraw(pw){
   }
   const cL = ind.swColL, cS = ind.swColS, X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
   const bw = Math.max(4, (X(bars.length - 1) - X(Math.max(0, bars.length - 11))) / 10);
-  const list = ind.swPast ? R.trades : R.trades.slice(-1);
+  const list = ind.swLast > 0 ? R.trades.slice(-ind.swLast) : R.trades;
   ctx.save();
   for (const t of list){
     const x1 = X(t.i); if (x1 == null) continue;
