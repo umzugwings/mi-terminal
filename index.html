@@ -1267,7 +1267,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 17:15';
+const APP_VER = '13/12/2026 18:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3174,7 +3174,7 @@ const IND_SCHEMA = [
     ['swAlert', 'bool', true, 'Avisar con sonido cuando aparece un trade nuevo'],
     ['swColL', 'color', '#26a69a', 'Color largos / objetivo'], ['swColS', 'color', '#ef5350', 'Color cortos / stop']
   ]},
-  ...[['sw15', 'Swing 15M', 1, 2, 8], ['sw1', 'Swing 1H', 1.2, 2, 6], ['sw4', 'Swing 4H', 1.5, 2, 6], ['swD', 'Swing diario', 2, 2.5, 5]].map(([p, name, atr, rr, pb]) => ({ sec: name + ' (configuración)', f: [
+  ...[['sw15', 'Swing 15M', 1, 2, 8], ['sw1', 'Swing 1H', 1.2, 2, 6], ['sw4', 'Swing 4H', 1.5, 2, 6], ['swD', 'Swing diario', 1.5, 2.5, 5]].map(([p, name, atr, rr, pb]) => ({ sec: name + ' (configuración)', f: [
     [p + 'Long', 'bool', true, 'Operar largos'], [p + 'Short', 'bool', true, 'Operar cortos'],
     [p + 'Trend', 'int', 200, 'EMA de tendencia (largos solo arriba, cortos solo abajo)', 20, 500],
     [p + 'UseFast', 'bool', true, 'Exigir que la EMA media también esté a favor'], [p + 'Fast', 'int', 50, 'EMA media', 5, 300],
@@ -3183,6 +3183,8 @@ const IND_SCHEMA = [
     [p + 'RsiLen', 'int', 14, 'Largo del RSI', 2, 50], [p + 'RsiLv', 'num', 40, 'Nivel RSI para largos (cortos: 100 menos este)', 10, 50],
     [p + 'Atr', 'num', atr, 'Stop: margen debajo del mínimo del retroceso (veces ATR)', 0, 6, 0.1],
     [p + 'Rr', 'num', rr, 'Objetivo: veces el riesgo (R)', 0.5, 10, 0.1],
+    [p + 'Be', 'num', 1, 'Proteger: cuando el trade va +N R a favor, subir el stop (0 = no proteger)', 0, 10, 0.1],
+    [p + 'BeLock', 'num', 0.1, 'El stop protegido queda en entrada + N R', 0, 5, 0.1],
     [p + 'MaxBars', 'int', 0, 'Cerrar el trade si no se resuelve en N velas (0 = nunca)', 0, 500]
   ]})),
   { sec: 'Índice de miedo y codicia', f: [
@@ -3203,6 +3205,7 @@ function blueLevels(){
 const IND_DEF = { on: true };
 IND_SCHEMA.forEach(s => s.f.forEach(([k, , d]) => IND_DEF[k] = d));
 let ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {}));
+if (!ind.swMig2){ if (ind.swDAtr === 2) ind.swDAtr = 1.5; ind.swMig2 = true; if (!VIEW) LS.set('mt.ind', ind); }   // nuevo stop del diario tras el análisis de BTC
 let indRes = null, dailyBars = [], dailySym = '';
 const sqzHist = chart.addHistogramSeries({ priceScaleId: 'sqz', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
 const sqzDots = chart.addLineSeries({ priceScaleId: 'sqz', lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -3344,7 +3347,9 @@ function swCalc(){
       const hitS = L ? b.low <= open.sl : b.high >= open.sl, hitT = L ? b.high >= open.tp : b.low <= open.tp;
       if (hitS || hitT){ open.x = i; open.exit = hitS ? open.sl : open.tp; open.res = hitS ? 'sl' : 'tp'; }
       else if (mx > 0 && i - open.i >= mx && i < n - 1){ open.x = i; open.exit = b.close; open.res = 'tiempo'; }
-      if (open.x != null){ open.r = (open.exit - open.e) * open.dir / open.risk; trades.push(open); open = null; }
+      if (open.x != null){ open.r = (open.exit - open.e) * open.dir / open.risk; if (open.res === 'sl' && open.beOn) open.res = 'prot'; trades.push(open); open = null; continue; }
+      const fav = ((L ? b.high : b.low) - open.e) * open.dir / open.risk;
+      if (P('Be') > 0 && !open.beOn && fav >= P('Be')){ open.sl = open.e + open.dir * open.risk * P('BeLock'); open.beOn = true; }
       continue;
     }
     if (i >= n - 1) break;   // solo con velas cerradas: la que se está formando no da señal
@@ -3367,7 +3372,7 @@ function swCalc(){
       if (!ok) continue;
       const e = C[i], sl = ext - dir * P('Atr') * atr[i], risk = (e - sl) * dir;
       if (!(risk > 0)) continue;
-      open = { i, dir, e, sl, tp: e + dir * P('Rr') * risk, risk, t: b.time, x: null };
+      open = { i, dir, e, sl, sl0: sl, tp: e + dir * P('Rr') * risk, risk, t: b.time, x: null };
       break;
     }
   }
@@ -3401,7 +3406,7 @@ function swDraw(pw){
     let x2 = t.x != null ? X(t.x) : X(bars.length - 1) + bw * 8;
     if (x2 == null || x2 < 0 || x1 > pw) continue;
     x2 = Math.max(x2, x1 + bw);
-    const yE = Y(t.e), yS = Y(t.sl), yT = Y(t.tp); if (yE == null || yS == null || yT == null) continue;
+    const yE = Y(t.e), yS = Y(t.sl0 ?? t.sl), yT = Y(t.tp), yS2 = Y(t.sl); if (yE == null || yS == null || yT == null) continue;
     const isOpen = t.x == null;
     ctx.globalAlpha = isOpen ? .22 : .13;
     ctx.fillStyle = cL; ctx.fillRect(x1, Math.min(yE, yT), x2 - x1, Math.abs(yT - yE));
@@ -3411,7 +3416,7 @@ function swDraw(pw){
     if (isOpen){
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = cL; ctx.beginPath(); ctx.moveTo(x1, yT); ctx.lineTo(x2, yT); ctx.stroke();
-      ctx.strokeStyle = cS; ctx.beginPath(); ctx.moveTo(x1, yS); ctx.lineTo(x2, yS); ctx.stroke(); ctx.setLineDash([]);
+      if (yS2 != null){ ctx.strokeStyle = t.beOn ? cL : cS; ctx.beginPath(); ctx.moveTo(x1, yS2); ctx.lineTo(x2, yS2); ctx.stroke(); } ctx.setLineDash([]);
     }
     // flecha en la vela de la señal
     const b = bars[t.i], up = t.dir > 0, yA = Y(up ? b.low : b.high); if (yA != null){
@@ -3422,14 +3427,14 @@ function swDraw(pw){
       ctx.closePath(); ctx.fill();
     }
     // etiqueta del resultado
-    const lb = isOpen ? (up ? 'Largo abierto' : 'Corto abierto') : (t.r > 0 ? '+' : '') + t.r.toFixed(1) + 'R';
+    const lb = isOpen ? (up ? 'Largo abierto' : 'Corto abierto') + (t.beOn ? ' · protegido' : '') : (t.r > 0 ? '+' : '') + t.r.toFixed(1) + 'R' + (t.res === 'prot' ? ' protegido' : '');
     ctx.font = '600 11px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(lb).width + 8, ly = isOpen ? yE : (t.r > 0 ? yT : yS);
+    const tw = ctx.measureText(lb).width + 8, ly = isOpen ? yE : t.res === 'prot' ? (yS2 ?? yE) : (t.r > 0 ? yT : yS);
     let lx = Math.min(x2 + 3, pw - tw - 2);
-    ctx.fillStyle = isOpen ? (up ? cL : cS) : t.r > 0 ? cL : cS; ctx.fillRect(lx, ly - 8, tw, 16);
+    ctx.fillStyle = isOpen ? (up ? cL : cS) : t.res === 'prot' ? css('--muted') : t.r > 0 ? cL : cS; ctx.fillRect(lx, ly - 8, tw, 16);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(lb, lx + 4, ly);
     if (isOpen){
-      [[t.tp, 'Objetivo ' + fmtPrice(t.tp), cL], [t.sl, 'Stop ' + fmtPrice(t.sl), cS]].forEach(([pp, tx, c]) => {
+      [[t.tp, 'Objetivo ' + fmtPrice(t.tp), cL], [t.sl, (t.beOn ? 'Stop protegido ' : 'Stop ') + fmtPrice(t.sl), t.beOn ? cL : cS]].forEach(([pp, tx, c]) => {
         const yy = Y(pp); if (yy == null) return; const w2 = ctx.measureText(tx).width + 8, xx = Math.min(x2 + 3, pw - w2 - 2);
         ctx.fillStyle = c; ctx.fillRect(xx, yy - 8, w2, 16); ctx.fillStyle = '#fff'; ctx.fillText(tx, xx + 4, yy);
       });
@@ -3441,7 +3446,7 @@ function swDraw(pw){
     const L = [['Swing ' + tfn + ' · ' + S.n + ' trades en el historial']];
     if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas seguidas', css('--muted')]);
     const o = R.open;
-    L.push(o ? [(o.dir > 0 ? 'Largo' : 'Corto') + ' abierto en ' + fmtPrice(o.e) + ' · stop ' + fmtPrice(o.sl) + ' · objetivo ' + fmtPrice(o.tp), o.dir > 0 ? cL : cS] : ['Sin trade abierto ahora', css('--muted')]);
+    L.push(o ? [(o.dir > 0 ? 'Largo' : 'Corto') + ' abierto en ' + fmtPrice(o.e) + ' · stop ' + (o.beOn ? 'protegido ' : '') + fmtPrice(o.sl) + ' · objetivo ' + fmtPrice(o.tp), o.dir > 0 ? cL : cS] : ['Sin trade abierto ahora', css('--muted')]);
     box(L, 8, 8);
   }
   // aviso cuando aparece un trade nuevo (no al abrir la terminal ni al cambiar de activo)
