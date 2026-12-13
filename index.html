@@ -167,6 +167,12 @@ body.sideClosed .side{display:none}
 .chartWrap{position:relative;min-width:0;min-height:0;background:var(--surface)}
 #chart,#overlay,#heat{position:absolute;inset:0}
 #heat{z-index:0;pointer-events:none}
+#fng{position:absolute;left:8px;bottom:34px;z-index:6;width:84px;padding:4px 4px 3px;border-radius:8px;background:rgba(19,23,34,.72);border:1px solid rgba(255,255,255,.08);text-align:center;cursor:pointer;user-select:none;line-height:1}
+#fng svg{display:block;width:76px;height:42px;margin:0 auto}
+#fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
+#fng .fl{font:500 9px system-ui,sans-serif;color:#b2b5be;margin-top:1px;white-space:nowrap}
+#fng.light{background:rgba(255,255,255,.8);border-color:rgba(0,0,0,.1)}
+#fng.light .fv{fill:#131722}#fng.light .fl{color:#555}
 #chart{z-index:1;isolation:isolate}
 #overlay{z-index:5}
 [hidden]{display:none!important}
@@ -533,6 +539,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <canvas id="heat"></canvas>
     <div id="chart"></div>
     <canvas id="overlay"></canvas>
+    <div id="fng" hidden title="Índice de miedo y codicia cripto (alternative.me). Tocá para ver la página de CoinMarketCap."></div>
     <div id="hint" hidden></div>
     <div id="scBadge" hidden title="Escenario donde estás dibujando (tocá para cambiarlo)"></div>
     <div id="rpBar" hidden>
@@ -1204,7 +1211,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 02:40';
+const APP_VER = '13/12/2026 03:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2103,6 +2110,40 @@ function drawXh(pw, ph){
   }
   ctx.restore();
 }
+/* ---------- Índice de miedo y codicia ---------- */
+let fngData = null, fngAt = 0;
+const FNG_ES = v => v <= 24 ? 'Miedo extremo' : v <= 44 ? 'Miedo' : v <= 55 ? 'Neutral' : v <= 75 ? 'Codicia' : 'Codicia extrema';
+function fngDraw(){
+  const el = $('fng'); if (!el || !fngData) return;
+  const v = fngData.v, cx = 38, cy = 38, r = 30;
+  const stops = ['#ea3943', '#ea8c00', '#f3d42f', '#93d900', '#16c784'];
+  let arcs = '';
+  for (let i = 0; i < 5; i++){
+    const a0 = Math.PI * (1 - i / 5) - 0.04 * (i > 0), a1 = Math.PI * (1 - (i + 1) / 5) + 0.04 * (i < 4);
+    arcs += `<path d="M${cx + r * Math.cos(a0)} ${cy - r * Math.sin(a0)} A${r} ${r} 0 0 1 ${cx + r * Math.cos(a1)} ${cy - r * Math.sin(a1)}" stroke="${stops[i]}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  }
+  const a = Math.PI * (1 - v / 100), dx = cx + r * Math.cos(a), dy = cy - r * Math.sin(a);
+  el.innerHTML = `<svg viewBox="0 0 76 42">${arcs}<circle cx="${dx}" cy="${dy}" r="4" fill="#fff" stroke="#131722" stroke-width="1.5"/><text class="fv" x="38" y="38" text-anchor="middle">${v}</text></svg><div class="fl">${FNG_ES(v)}</div>`;
+  el.classList.toggle('light', document.body.classList.contains('light') || /^#(d|e|f)/i.test(String(typeof chartBg !== 'undefined' ? chartBg : '')));
+}
+async function fngLoad(){
+  try {
+    const r = await fetch('https://api.alternative.me/fng/?limit=1', { cache: 'no-store' });
+    const j = await r.json(); const d = j.data && j.data[0];
+    if (d){ fngData = { v: +d.value }; fngAt = Date.now(); try { localStorage.setItem('mt.fngCache', JSON.stringify(fngData)); } catch {} fngDraw(); }
+  } catch {}
+}
+function fngShow(){
+  const el = $('fng'); if (!el) return;
+  const on = !!(ind.showFng ?? true) && !(typeof PANE !== 'undefined' && PANE > 1);
+  el.hidden = !on || !fngData;
+  if (on && (!fngAt || Date.now() - fngAt > 30 * 60e3)){ fngAt = Date.now(); fngLoad().then(() => { el.hidden = !(ind.showFng ?? true) || !fngData; }); }
+  fngDraw();
+}
+try { const c = JSON.parse(localStorage.getItem('mt.fngCache') || 'null'); if (c) fngData = c; } catch {}
+$('fng').onclick = () => window.open('https://coinmarketcap.com/es/charts/fear-and-greed-index/', '_blank');
+setInterval(() => { try { fngShow(); } catch {} }, 10 * 60e3);
+
 /* ---------- Mapa de liquidez ----------
    Cada vela «abre» posiciones apalancadas en su precio medio, en proporción a su volumen.
    Sus liquidaciones quedan por debajo (largos) y por encima (cortos) a 1/apalancamiento de distancia.
@@ -3068,6 +3109,9 @@ const IND_SCHEMA = [
     ['liqL10', 'bool', true, 'Apalancamiento 10x'], ['liqL25', 'bool', true, 'Apalancamiento 25x'], ['liqL50', 'bool', true, 'Apalancamiento 50x'], ['liqL100', 'bool', true, 'Apalancamiento 100x'],
     ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
   ]},
+  { sec: 'Índice de miedo y codicia', f: [
+    ['showFng', 'bool', true, 'Mostrar el medidor abajo a la izquierda']
+  ]},
   { sec: 'Niveles ETH (solo en ETHUSD de Bitstamp; mismo botón, color y grosor que los de BTC)', f: [
     ...[1529, 1890, 2478.5, 3042, 0, 0, 0, 0, 0, 0].map((v, i) => ['eth' + (i + 1), 'num', v, 'Nivel ' + (i + 1) + (v ? '' : ' (0 = sin usar)'), 0])
   ]}
@@ -3315,6 +3359,7 @@ function indCompute(){
 }
 
 function indApply(){
+  try { fngShow(); } catch {}
   indCompute();
   const on = ind.on && ind.showEma && indRes;
   emaSeries.applyOptions({ visible: !!on, color: ind.colEma, lineWidth: ind.thEma, lineType: ind.emaStep ? 1 : 0 });
