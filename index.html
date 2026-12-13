@@ -167,6 +167,11 @@ body.sideClosed .side{display:none}
 .chartWrap{position:relative;min-width:0;min-height:0;background:var(--surface)}
 #chart,#overlay,#heat{position:absolute;inset:0}
 #heat{z-index:0;pointer-events:none}
+body.viewer .tools,body.viewer #favBar,body.viewer aside.side,body.viewer #sideTog,body.viewer #indCfg,body.viewer #lookBtn,body.viewer #syncBtn,body.viewer #moreBtn,body.viewer #shareBtn,body.viewer #replayBtn,body.viewer #togTrades,body.viewer #mobToolsBtn,body.viewer #scBadge{display:none!important}
+body.viewer .layout{grid-template-columns:minmax(0,1fr)!important}
+#viewBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:7;background:rgba(41,98,255,.92);color:#fff;font:500 12px system-ui,sans-serif;padding:5px 12px;border-radius:14px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#shareDlg .shLink{display:flex;gap:6px;margin:8px 0}#shareDlg .shLink input{flex:1;min-width:0}
+#shareDlg ul{list-style:none;padding:0;margin:6px 0 0}#shareDlg li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}#shareDlg li span{flex:1}
 #fng{position:absolute;left:8px;bottom:34px;z-index:6;width:84px;padding:4px 4px 3px;border-radius:8px;background:rgba(19,23,34,.72);border:1px solid rgba(255,255,255,.08);text-align:center;cursor:pointer;user-select:none;line-height:1}
 #fng svg{display:block;width:76px;height:42px;margin:0 auto}
 #fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
@@ -484,6 +489,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="logBtn" class="ghost tog" title="Cambiar entre escala normal y logarítmica">Log</button>
   <button id="indCfg" class="ghost icon" title="Ajustes de indicadores"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
   <button id="lookBtn" class="ghost icon" title="Apariencia: fondo y colores"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 100 18c1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.9.7-1.6 1.6-1.6H16a5 5 0 005-5c0-4-4-7.7-9-7.7z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10" cy="7" r="1.2" fill="currentColor"/><circle cx="15" cy="7" r="1.2" fill="currentColor"/></svg></button>
+  <button id="shareBtn" class="ghost icon" title="Compartir este gráfico con un link" aria-label="Compartir"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4"/></svg></button>
   <button id="syncBtn" class="ghost icon" hidden title="Sincronización">☁</button>
   <button id="moreBtn" class="ghost icon" title="Más: copia de seguridad y varios gráficos" aria-label="Más opciones"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
   <button id="themeBtn" class="ghost icon" title="Cambiar entre tema claro y oscuro"><svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/></svg></button></div>
@@ -539,6 +545,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <canvas id="heat"></canvas>
     <div id="chart"></div>
     <canvas id="overlay"></canvas>
+    <div id="viewBar" hidden></div>
     <div id="fng" hidden title="Índice de miedo y codicia cripto (alternative.me). Tocá para ver la página de CoinMarketCap."></div>
     <div id="hint" hidden></div>
     <div id="scBadge" hidden title="Escenario donde estás dibujando (tocá para cambiarlo)"></div>
@@ -707,6 +714,21 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <textarea id="noteTxt" placeholder="Por qué entraste, conteo de Elliott, qué esperabas, cómo lo gestionaste, qué aprendiste…"></textarea>
   <div class="dfoot"><span id="noteSaved">Se guarda solo mientras escribís.</span><button id="noteGo" class="ghost">Ver en el gráfico</button><button id="noteDel" class="ghost del">Quitar del registro</button></div>
 </dialog>
+<dialog id="shareDlg">
+  <div class="dhead"><h2>Compartir gráfico</h2><button id="shClose" class="ghost">Cerrar</button></div>
+  <div class="moreBody">
+    <p id="shWhat"></p>
+    <div id="shNone"><button id="shCreate" class="ghost">Crear link de este gráfico</button>
+      <p>Quien abra el link ve este activo y temporalidad con tus dibujos, tus indicadores y tus colores, con las velas en vivo. Es solo para mirar. El link no cambia: cada vez que dibujás o cambiás algo en este activo, se actualiza solo.</p></div>
+    <div id="shOn" hidden>
+      <div class="shLink"><input id="shUrl" readonly><button id="shCopy" class="ghost">Copiar link</button></div>
+      <div class="rowb"><button id="shOpen" class="ghost">Abrir</button><button id="shPush" class="ghost">Actualizar ahora</button><button id="shStop" class="ghost del">Dejar de compartir</button></div>
+    </div>
+    <p id="shStatus"></p>
+    <h3>Gráficos que estás compartiendo</h3>
+    <ul id="shList"></ul>
+  </div>
+</dialog>
 <dialog id="moreDlg">
   <div class="dhead"><h2>Más opciones</h2><button id="moreClose" class="ghost">Cerrar</button></div>
   <div class="moreBody">
@@ -751,7 +773,26 @@ window.addEventListener('error', e => {
   const s = document.getElementById('status');
   if (s){ s.hidden = false; s.textContent = 'Error: ' + (e.message || 'no se pudo ejecutar la página') + '. Mándame este texto y lo arreglo.'; }
 });
-document.addEventListener('DOMContentLoaded', () => startApp());
+document.addEventListener('DOMContentLoaded', async () => {
+  const id = new URLSearchParams(location.search).get('ver');
+  if (id && /^[a-z0-9]{6,20}$/.test(id)){
+    try { window.__SHARE = await shareFetch(id); } catch (e){ window.__SHARE = null; }
+    if (!window.__SHARE){ document.body.innerHTML = '<p style="font:15px system-ui;color:#ccc;padding:40px;text-align:center">No encuentro este gráfico compartido. Puede que lo hayan dejado de compartir.</p>'; return; }
+  }
+  startApp();
+});
+// lee el gráfico compartido: primero por la API de GitHub (al instante), si no por la página (puede tardar unos minutos)
+async function shareFetch(id){
+  const gh = location.hostname.endsWith('.github.io'), owner = gh ? location.hostname.split('.')[0] : 'umzugwings', repo = gh ? (location.pathname.split('/')[1] || 'mi-terminal') : 'mi-terminal';
+  try {
+    const r = await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/share/' + id + '.json', { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } });
+    if (r.status === 404) return null;
+    if (r.ok) return await r.json();
+  } catch {}
+  const base = gh ? location.origin + '/' + repo + '/' : 'https://' + owner + '.github.io/' + repo + '/';
+  const r = await fetch(base + 'share/' + id + '.json?t=' + Date.now(), { cache: 'no-store' });
+  return r.ok ? await r.json() : null;
+}
 function startApp(){
 const $ = id => document.getElementById(id);
 const LS = {
@@ -761,6 +802,20 @@ const LS = {
 /* ---------- Varios gráficos: cada panel es esta misma página con ?pane=N ---------- */
 const QS = new URLSearchParams(location.search);
 const PANE = /^[1-4]$/.test(QS.get('pane') || '') ? QS.get('pane') : null;
+const VIEW = window.__SHARE || null;   // abierto desde un link compartido: solo lectura, no toca nada guardado
+if (VIEW){
+  const M = {}, put = (k, v) => { M[k] = JSON.stringify(v); };
+  const seed = p => {
+    put('mt.state', { sym: p.sym, tf: p.tf }); put('mt.draw', { [p.sym]: p.draw || [] }); put('mt.scen', { [p.sym]: p.scen || [] });
+    if (p.ind) put('mt.ind', p.ind); if (p.look) put('mt.look', p.look); if (p.ctype) put('mt.ctype', p.ctype); if (p.theme) put('mt.theme', p.theme);
+    put('mt.groups', [{ name: 'Compartido', syms: [p.sym] }]); put('mt.gIdx', 0); put('mt.bsAdded', true); put('mt.bsEth2', true);
+    put('mt.sideClosed', true); put('mt.layout', '1'); put('mt.alerts', []); put('mt.tradesShow', false); put('mt.hideAllOn', false); put('mt.favShow', false);
+  };
+  seed(VIEW); window.__shareSeed = seed;
+  LS.get = (k, d) => { try { return k in M ? JSON.parse(M[k]) : d; } catch { return d; } };
+  LS.set = (k, v) => { M[k] = JSON.stringify(v); };
+  document.body.classList.add('viewer', 'sideClosed');
+}
 const PER_PANE = ['mt.state', 'mt.sideClosed', 'mt.ctype', 'mt.favPos'];
 { const g = LS.get, st = LS.set;
   const k = n => PANE && PER_PANE.includes(n) ? n + '.p' + PANE : n;
@@ -774,9 +829,9 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
-  let cfg = null; try { cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
+  let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
   const subs = [];
   const save = () => { if (cfg) localStorage.setItem('mt.sync', JSON.stringify(cfg)); else localStorage.removeItem('mt.sync'); };
@@ -863,7 +918,7 @@ const Sync = (() => {
     disconnect(){ cfg = null; save(); set('off'); }
   };
 })();
-{ const st = LS.set; LS.set = (k, v) => { const before = localStorage.getItem(k); st(k, v); if (localStorage.getItem(k) !== before) Sync.touch(k); }; }   // solo cuenta como cambio si el valor cambió
+if (!VIEW){ const st = LS.set; LS.set = (k, v) => { const before = localStorage.getItem(k); st(k, v); if (localStorage.getItem(k) !== before){ Sync.touch(k); try { shareTouch(k); } catch {} } }; }   // solo cuenta como cambio si el valor cambió
 const LAYOUTS = [['1', '1 gráfico'], ['2h', '2 lado a lado'], ['2v', '2 arriba y abajo'], ['4', '4 gráficos']];
 const setLayout = v => { LS.set('mt.layout', v); (window.top || window).location.href = location.href.split(/[?#]/)[0]; };
 if (!PANE && LS.get('mt.layout', '1') !== '1'){ buildGrid(LS.get('mt.layout', '1')); return; }
@@ -1211,7 +1266,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '13/12/2026 03:00';
+const APP_VER = '13/12/2026 11:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2237,6 +2292,7 @@ const near = (px, py, P) => P.some((q, i) => i && segDist(px, py, P[i - 1], q) <
 // Al tocar: primero gana el dibujo cuya línea, nivel o punto está justo bajo el cursor (el de más arriba);
 // si solo se toca el interior de figuras (Fibonacci, rectángulos, posiciones), gana la más chica.
 function hitDrawing(x, y){
+  if (VIEW) return null;
   const list = symDraw(), inside = [];
   for (let k = list.length - 1; k >= 0; k--){
     const d = list[k];
@@ -2508,6 +2564,7 @@ $('fibDlg').addEventListener('close', () => { if (fibEdit && fibEdit.dirty){ fib
 
 /* Elegir herramienta */
 function setTool(t){
+  if (VIEW) t = 'cursor';
   if (draft && draft.contIdx != null && draft.orig){ symDraw().splice(Math.min(draft.contIdx, symDraw().length), 0, draft.orig); }   // se canceló: la ruta queda como estaba
   tool = t; draft = null; xhOwn = null; if (typeof fibGuide !== 'undefined') fibGuide = null;
   document.querySelectorAll('#tools [data-tool], #favBar [data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t));
@@ -4166,6 +4223,119 @@ function buildMobTools(){
 }
 $('mobToolsBtn').onclick = () => { buildMobTools(); $('mobTools').hidden = false; };
 $('mobToolsClose').onclick = () => { $('mobTools').hidden = true; };
+
+/* ---------- Compartir un gráfico con un link fijo que se actualiza solo ---------- */
+let shares = LS.get('mt.shares', {}), shTimer = null, shBusy = false, shAgain = false;
+const SH_KEYS = ['mt.draw', 'mt.ind', 'mt.look', 'mt.ctype', 'mt.theme', 'mt.scen', 'mt.tradesShow'];
+const shKey = () => state.sym + '|' + state.tf;
+const shTfName = tf => (TF.find(t => t[0] === tf) || [tf, tf])[1];
+const shHashes = () => { try { return JSON.parse(localStorage.getItem('mt.shareH') || '{}'); } catch { return {}; } };
+function shRepo(){
+  const c = Sync.cfg; if (!c) return null;
+  const gh = location.hostname.endsWith('.github.io');
+  return { owner: c.owner, repo: gh ? (location.pathname.split('/')[1] || 'mi-terminal') : 'mi-terminal', token: c.token };
+}
+const shUrl = sh => { const R = shRepo(), o = (R ? R.owner : 'umzugwings').toLowerCase(), rp = R ? R.repo : 'mi-terminal'; return 'https://' + o + '.github.io/' + rp + '/?ver=' + sh.id; };
+function shPayload(sh){
+  const draw = (drawings[sh.sym] || []).filter(d => !d.hidden && !d.hideAll && !(d.trade && !tradesShow)).map(d => { const c = JSON.parse(JSON.stringify(d)); delete c.trade; return c; });
+  return { v: 1, sym: sh.sym, tf: sh.tf, draw, scen: (scens[sh.sym] || []), ind, look, ctype, theme: LS.get('mt.theme', 'dark') };
+}
+const shB64 = t => { const u = new TextEncoder().encode(t); let x = ''; for (let i = 0; i < u.length; i += 0x8000) x += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(x); };
+const shHash = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+const shErr = (r, R) => new Error(r.status === 401 ? 'La clave de GitHub no es válida o venció.' : (r.status === 403 || r.status === 404) ? 'La clave de GitHub no tiene permiso para escribir en el repositorio «' + R.repo + '». Hay que agregarlo en la configuración de la clave (Contents: lectura y escritura).' : 'GitHub respondió con error ' + r.status + '.');
+async function shApi(sh, method, body){
+  const R = shRepo(); if (!R) throw new Error('Primero conectá la sincronización con GitHub (en ⋯ Más opciones), porque se usa la misma clave.');
+  const url = 'https://api.github.com/repos/' + encodeURIComponent(R.owner) + '/' + encodeURIComponent(R.repo) + '/contents/share/' + sh.id + '.json';
+  const hd = { Authorization: 'Bearer ' + R.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  let sha = null; const g = await fetch(url, { headers: hd, cache: 'no-store' });
+  if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw shErr(g, R);
+  if (method === 'DELETE' && !sha) return;
+  const r = await fetch(url, { method: 'PUT' === method ? 'PUT' : 'DELETE', headers: hd, body: JSON.stringify(Object.assign({ message: body.message }, method === 'PUT' ? { content: body.content } : {}, sha ? { sha } : {})) });
+  if (!r.ok) throw shErr(r, R);
+}
+async function shPush(sh, force){
+  const p = shPayload(sh), txt = JSON.stringify(p), h = shHash(txt + sh.id), H = shHashes();
+  if (!force && H[sh.id] === h) return false;
+  p.at = Date.now();
+  await shApi(sh, 'PUT', { message: 'Gráfico compartido ' + dispName(sh.sym) + ' ' + shTfName(sh.tf), content: shB64(JSON.stringify(p)) });
+  H[sh.id] = h; try { localStorage.setItem('mt.shareH', JSON.stringify(H)); } catch {}
+  sh.at = p.at; return true;
+}
+let shMsg = '';
+async function shareAll(force){
+  if (shBusy){ shAgain = true; return; }
+  shBusy = true;
+  try {
+    for (const sh of Object.values(shares)) await shPush(sh, force);
+    shMsg = 'Actualizado a las ' + new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) + '.';
+  } catch (e){ shMsg = e.message; }
+  shBusy = false; if (!$('shareDlg').hidden && $('shareDlg').open) shRender();
+  if (shAgain){ shAgain = false; shareAll(); }
+}
+function shareTouch(k){
+  if (VIEW || PANE || !SH_KEYS.includes(k) || !Object.keys(shares).length) return;
+  clearTimeout(shTimer); shTimer = setTimeout(() => shareAll(), 15000);
+}
+function shRender(){
+  shares = LS.get('mt.shares', {});
+  const sh = shares[shKey()];
+  $('shWhat').textContent = 'Este gráfico: ' + dispName(state.sym) + ' en ' + shTfName(state.tf) + '.';
+  $('shNone').hidden = !!sh; $('shOn').hidden = !sh;
+  if (sh) $('shUrl').value = shUrl(sh);
+  $('shStatus').textContent = !Sync.cfg ? 'Para compartir hace falta la sincronización con GitHub conectada (en ⋯ Más opciones).' : shMsg;
+  const L = $('shList'); L.innerHTML = '';
+  const all = Object.entries(shares);
+  if (!all.length){ L.innerHTML = '<li><span>Ninguno todavía.</span></li>'; return; }
+  all.forEach(([k, x]) => {
+    const li = document.createElement('li'), sp = document.createElement('span'); sp.textContent = dispName(x.sym) + ' · ' + shTfName(x.tf);
+    const cp = document.createElement('button'); cp.className = 'ghost'; cp.textContent = 'Copiar link'; cp.onclick = () => shCopy(shUrl(x));
+    const st = document.createElement('button'); st.className = 'ghost del'; st.textContent = 'Dejar de compartir'; st.onclick = () => shStop(k);
+    li.append(sp, cp, st); L.appendChild(li);
+  });
+}
+async function shCopy(u){ try { await navigator.clipboard.writeText(u); shMsg = 'Link copiado.'; } catch { $('shUrl').select(); shMsg = 'Copialo con Ctrl+C (o mantené apretado en el teléfono).'; } shRender(); }
+async function shStop(k){
+  const sh = shares[k]; if (!sh) return;
+  shMsg = 'Quitando…'; shRender();
+  try { await shApi(sh, 'DELETE', { message: 'Dejar de compartir ' + dispName(sh.sym) }); delete shares[k]; LS.set('mt.shares', shares); shMsg = 'Ya no se comparte ' + dispName(sh.sym) + ' ' + shTfName(sh.tf) + '. El link dejó de funcionar.'; }
+  catch (e){ shMsg = e.message; }
+  shRender();
+}
+if (!VIEW){
+  $('shareBtn').onclick = () => { shMsg = ''; shRender(); $('shareDlg').showModal(); };
+  $('shClose').onclick = () => $('shareDlg').close();
+  $('shCreate').onclick = async () => {
+    const id = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)).slice(-12);
+    const sh = { id, sym: state.sym, tf: state.tf };
+    shMsg = 'Creando el link…'; shRender();
+    try { await shPush(sh, true); shares[shKey()] = sh; LS.set('mt.shares', shares); shMsg = 'Listo. Copiá el link y mandáselo a quien quieras.'; }
+    catch (e){ shMsg = e.message; }
+    shRender();
+  };
+  $('shCopy').onclick = () => shCopy($('shUrl').value);
+  $('shOpen').onclick = () => window.open($('shUrl').value, '_blank');
+  $('shPush').onclick = async () => { shMsg = 'Subiendo…'; shRender(); await shareAll(true); };
+  $('shStop').onclick = () => shStop(shKey());
+  if (!PANE && Object.keys(shares).length) setTimeout(() => shareAll(), 5000);
+}
+/* quien mira un link compartido: cartel arriba y se actualiza solo */
+if (VIEW){
+  const id = QS.get('ver'); let cur = VIEW;
+  const bar = () => { $('viewBar').hidden = false; $('viewBar').textContent = '👁 Análisis compartido · ' + dispName(cur.sym) + ' · ' + shTfName(cur.tf) + (cur.at ? ' · actualizado ' + new Date(cur.at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '') + ' · solo lectura'; };
+  bar(); document.title = dispName(cur.sym) + ' ' + shTfName(cur.tf) + ' · análisis compartido';
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    let p = null; try { p = await shareFetch(id); } catch {}
+    if (!p){ return; }
+    if (p.at === cur.at) return;
+    if (!same(p.ind, cur.ind) || !same(p.look, cur.look) || p.ctype !== cur.ctype || p.theme !== cur.theme){ location.reload(); return; }
+    window.__shareSeed(p);
+    drawings = { [p.sym]: p.draw || [] }; scens = { [p.sym]: p.scen || [] };
+    try { renderPriceLines(); } catch {}
+    cur = p; bar();
+  }, 90000);
+}
 
 /* ---------- Inicio ---------- */
 if (!PANE && !watch.includes(state.sym)) state.sym = watch[0];
