@@ -459,7 +459,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <select id="ctype" class="ctype" title="Tipo de gráfico" aria-label="Tipo de gráfico">
     <option value="candles">Velas</option><option value="hollow">Velas huecas</option><option value="bars">Barras</option>
     <option value="line">Línea</option><option value="area">Área</option><option value="ha">Heikin Ashi</option>
-    <option value="carlos">Carlos</option><option value="pappe">Pappe</option>
+    <option value="carlos">Carlos</option><option value="pappe">Pappe</option><option value="volc">Velas de volumen</option>
   </select>
   <div class="spacer"></div>
   <button id="mobMenuBtn" class="ghost mobOnly" aria-label="Menú">☰ Menú</button>
@@ -1998,6 +1998,24 @@ function paint(d, isSel, pw){
   if (isSel) handleDots(t === 'pencil' || d.locked || lockAll ? [] : P);
 }
 
+// Velas de volumen: el ancho de cada vela depende de su volumen (la más operada de la pantalla es la más ancha)
+function drawVolCandles(pw){
+  const r = ts.getVisibleLogicalRange(); if (!r) return;
+  const i0 = Math.max(0, Math.floor(r.from) - 1), i1 = Math.min(bars.length - 1, Math.ceil(r.to) + 1); if (i1 < i0) return;
+  let maxV = 0; for (let i = i0; i <= i1; i++) maxV = Math.max(maxV, bars[i].volume || 0);
+  const x0 = ts.logicalToCoordinate(i0), xn = ts.logicalToCoordinate(i0 + 1);
+  const sp = x0 != null && xn != null ? Math.abs(xn - x0) : 6;
+  for (let i = i0; i <= i1; i++){
+    const b = bars[i], x = ts.logicalToCoordinate(i); if (x == null || x < -sp || x > pw + sp) continue;
+    const yo = Y(b.open), yc = Y(b.close), yh = Y(b.high), yl = Y(b.low); if (yo == null || yc == null) continue;
+    const up = b.close >= b.open, w = Math.max(1, sp * 0.95 * (maxV ? Math.sqrt((b.volume || 0) / maxV) : 0.6));
+    ctx.strokeStyle = up ? col.wUp : col.wDn; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(Math.round(x) + .5, yh); ctx.lineTo(Math.round(x) + .5, yl); ctx.stroke();
+    const top = Math.min(yo, yc), h = Math.max(1, Math.abs(yc - yo));
+    ctx.fillStyle = up ? col.up : col.dn; ctx.fillRect(x - w / 2, top, w, h);
+    if (col.bOn){ ctx.strokeStyle = up ? col.bUp : col.bDn; ctx.strokeRect(x - w / 2 + .5, top + .5, Math.max(0, w - 1), Math.max(0, h - 1)); }
+  }
+}
 function drawOverlay(){
   ctx.clearRect(0, 0, W, H);
   if (!bars.length) return;
@@ -2012,6 +2030,7 @@ function drawOverlay(){
     text(p.name, 8, y + 11, col.muted, 'left');
   });
   ctx.beginPath(); ctx.rect(0, 0, pw, mainH); ctx.clip();
+  if (ctype === 'volc') drawVolCandles(pw);
   drawInd(pw);
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
