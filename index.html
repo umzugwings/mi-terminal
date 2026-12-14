@@ -177,6 +177,11 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #symDlg{width:min(420px,94vw);padding:0}#symDlg .sdIn{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line)}#symDlg .sdIn input{flex:1;min-width:0;font-size:15px}
 #symDlg ul{list-style:none;margin:0;padding:4px;max-height:min(60vh,420px);overflow:auto}#symDlg li{padding:9px 10px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:14px}
 #symDlg li:hover,#symDlg li.on{background:var(--accent-soft)}#symDlg li small{color:var(--muted)}#symDlg li.cur{color:var(--accent);font-weight:600}
+.btns .lvCaret{padding:2px 5px;margin-left:-4px;font-size:11px;min-width:0}
+#lvPop{position:fixed;z-index:60;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.35);width:280px;max-height:min(70vh,520px);display:flex;flex-direction:column;font-size:13px}
+#lvPop .lvH{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}#lvPop .lvH b{flex:1;white-space:nowrap}
+#lvPop .lvL{overflow:auto;padding:4px 6px}#lvPop label{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:5px;cursor:pointer}#lvPop label:hover{background:var(--accent-soft)}
+#lvPop label span{flex:1}#lvPop label small{color:var(--muted);font-variant-numeric:tabular-nums}#lvPop .lvSep{font-size:11px;color:var(--muted);padding:6px 4px 2px;text-transform:uppercase;letter-spacing:.04em}
 #fng{position:absolute;left:8px;bottom:34px;z-index:6;width:84px;padding:4px 4px 3px;border-radius:8px;background:rgba(19,23,34,.72);border:1px solid rgba(255,255,255,.08);text-align:center;cursor:pointer;user-select:none;line-height:1}
 #fng svg{display:block;width:76px;height:42px;margin:0 auto}
 #fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
@@ -482,8 +487,8 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="mobMenuBtn" class="ghost mobOnly" aria-label="Menú">☰ Menú</button>
   <div class="btns"><button id="indBtn" class="ghost tog master" title="Encender o apagar tu indicador">Indicador</button>
   <span class="sepv"></span>
-  <button id="togPaa" class="ghost tog" title="Mostrar u ocultar los niveles anuales (PAA)">Niveles PAA</button>
-  <button id="togBtc" class="ghost tog" title="Mostrar u ocultar los niveles azules de BTC">Niveles BTC</button>
+  <button id="togPaa" class="ghost tog" title="Mostrar u ocultar los niveles anuales (PAA)">Niveles PAA</button><button id="lvPaaC" class="ghost lvCaret" title="Elegir qué niveles PAA se muestran">▾</button>
+  <button id="togBtc" class="ghost tog" title="Mostrar u ocultar los niveles azules de BTC">Niveles BTC</button><button id="lvBtcC" class="ghost lvCaret" title="Elegir qué niveles azules se muestran">▾</button>
   <button id="togZs" class="ghost tog" title="Mostrar u ocultar la EMA y los techos y suelos ZS">EMA y Pivotes</button>
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
@@ -1276,7 +1281,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '14/12/2026 13:40';
+const APP_VER = '14/12/2026 22:40';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3158,7 +3163,7 @@ function toast(t){
 /* ---------- Mi indicador: Apertura Anual Pro + ZS ---------- */
 const IND_SCHEMA = [
   { sec: 'Configuración anual', open: true, f: [
-    ['showAnual', 'bool', true, 'Mostrar niveles PAA'],
+    ['showAnual', 'bool', true, 'Mostrar niveles PAA'], ['paaLine', 'bool', true, 'Mostrar la línea PAA (apertura anual)'],
     ['anio', 'int', 2026, 'Apertura anual (año)', 1900, 2100],
     ['paaManual', 'num', 0, 'PAA manual (0 = automático)', 0],
     ['pct', 'num', 10, 'Porcentaje base %', 0.5, 100, 0.5],
@@ -3224,6 +3229,8 @@ const IND_SCHEMA = [
     ...[175676, 167898, 134943, 109765, 101575, 83366, 71509, 69000, 56750, 51585, 44100, 36425, 28963, 19126]
       .map((v, i) => ['btc' + (i + 1), 'num', v, 'Nivel ' + (i + 1), 0])
   ]},
+  { sec: 'Niveles BTC activos', grid: true, f: Array.from({ length: 14 }, (_, i) => ['btcOn' + (i + 1), 'bool', true, 'Nivel ' + (i + 1)]) },
+  { sec: 'Niveles ETH activos', grid: true, f: Array.from({ length: 10 }, (_, i) => ['ethOn' + (i + 1), 'bool', true, 'Nivel ' + (i + 1)]) },
   { sec: 'Mapa de liquidez (estimado con precio, volumen y apalancamiento)', f: [
     ['showLiq', 'bool', false, 'Mostrar mapa de liquidez'], ['liqLook', 'int', 1000, 'Velas hacia atrás que se tienen en cuenta', 100, 5000],
     ['liqBins', 'int', 180, 'Franjas de precio (más = más fino)', 40, 400],
@@ -3262,8 +3269,8 @@ const IND_SCHEMA = [
 const isEthBS = s => s === 'BITSTAMP:ETHUSD';
 function blueLevels(){
   const L = [];
-  if (isBTC(state.sym)) for (let i = 1; i <= 14; i++){ if (ind['btc' + i] > 0) L.push(ind['btc' + i]); }
-  else if (isEthBS(state.sym)) for (let i = 1; i <= 10; i++){ if (ind['eth' + i] > 0) L.push(ind['eth' + i]); }
+  if (isBTC(state.sym)) for (let i = 1; i <= 14; i++){ if (ind['btc' + i] > 0 && ind['btcOn' + i] !== false) L.push(ind['btc' + i]); }
+  else if (isEthBS(state.sym)) for (let i = 1; i <= 10; i++){ if (ind['eth' + i] > 0 && ind['ethOn' + i] !== false) L.push(ind['eth' + i]); }
   return L;
 }
 const IND_DEF = { on: true };
@@ -3673,7 +3680,7 @@ function indApply(){
   $('togBtc').textContent = isEthBS(state.sym) ? 'Niveles ETH' : 'Niveles BTC';
   $('togBtc').title = isEthBS(state.sym) ? 'Mostrar u ocultar los niveles azules de ETH' : 'Mostrar u ocultar los niveles azules de BTC';
   $('togZs').setAttribute('aria-pressed', ind.on && (ind.showEma || ind.showZs));
-  ['togPaa', 'togBtc', 'togZs'].forEach(id => $(id).disabled = !ind.on);
+  ['togPaa', 'togBtc', 'togZs', 'lvPaaC', 'lvBtcC'].forEach(id => $(id).disabled = !ind.on);
   candles.priceScale().applyOptions({});
 }
 
@@ -3701,7 +3708,7 @@ candles.applyOptions({ autoscaleInfoProvider: orig => {
       add(a); add(b);
     };
     if (ind.showAnual && !isNaN(R.paa)){
-      const st = ind.pct / 100 * R.paa, L = [R.paa];
+      const st = ind.pct / 100 * R.paa, L = ind.paaLine ? [R.paa] : [];
       for (let i = 1; i <= 20; i++) if (ind['u' + i]) L.push(R.paa + st * i);
       for (let i = 1; i <= 10; i++) if (ind['d' + i]) L.push(R.paa - st * i);
       near(L);
@@ -3734,7 +3741,7 @@ function drawInd(pw){
     if (ind.show5) for (let i = 0; i < 20; i++){ lvl(R.paa + step * i + step / 2, ind.colRojo, ind.thRojo, true, null); if (i < 10) lvl(R.paa - step * i - step / 2, ind.colRojo, ind.thRojo, true, null); }
     for (let i = 1; i <= 20; i++) if (ind['u' + i]) lvl(R.paa + step * i, ind.colOr, ind.thOr, false, '');
     for (let i = 1; i <= 10; i++) if (ind['d' + i]) lvl(R.paa - step * i, ind.colOr, ind.thOr, false, '');
-    lvl(R.paa, ind.colPaa, ind.thPaa, false, 'PAA');
+    if (ind.paaLine) lvl(R.paa, ind.colPaa, ind.thPaa, false, 'PAA');
   }
   // Semana y día
   const htf = (o, t1, x2, color, label) => { if (!o) return; const p = rnd(o.o); seg(timeToX(t1), x2, p, color, ind.thHtf, true); tag(x2, p, label + ': ' + fmt(p), tagCol); };
@@ -3794,6 +3801,47 @@ function drawCountdown(pw){
 /* Botón y ajustes */
 $('indBtn').onclick = () => { ind.on = !ind.on; LS.set('mt.ind', ind); indApply(); };
 const indToggle = f => { f(); LS.set('mt.ind', ind); indApply(); };
+/* Elegir niveles uno por uno: la flechita ▾ junto a "Niveles PAA" y "Niveles BTC/ETH" */
+let lvPopKind = null;
+function lvClose(){ const p = $('lvPop'); if (p) p.remove(); lvPopKind = null; }
+function lvOpen(kind, btn){
+  if (lvPopKind === kind){ lvClose(); return; }
+  lvClose(); lvPopKind = kind;
+  const pop = document.createElement('div'); pop.id = 'lvPop';
+  const R = indRes, fmt = p => fmtPrice(+p.toFixed(ind.dec));
+  let rows = [];   // [clave, texto, precio | null] o ['--', título]
+  if (kind === 'paa'){
+    const paa = R && !isNaN(R.paa) ? R.paa : null, st = paa ? ind.pct / 100 * paa : 0;
+    rows.push(['--', 'Generales'], ['paaLine', 'PAA (apertura anual)', paa], ['wCurr', 'Semana actual', R && R.w ? R.w.o : null], ['wPrev', 'Semana anterior', R && R.wp ? R.wp.o : null], ['dCurr', 'Día', R && R.d ? R.d.o : null], ['show5', 'Niveles del 5 % (puntos)', null]);
+    rows.push(['--', 'Arriba de la PAA']); for (let i = 20; i >= 1; i--) rows.push(['u' + i, '+' + i, paa ? paa + st * i : null]);
+    rows.push(['--', 'Abajo de la PAA']); for (let i = 1; i <= 10; i++) rows.push(['d' + i, '−' + i, paa ? paa - st * i : null]);
+  } else {
+    const eth = isEthBS(state.sym), n = eth ? 10 : 14, pre = eth ? 'eth' : 'btc';
+    for (let i = 1; i <= n; i++) if (ind[pre + i] > 0) rows.push([pre + 'On' + i, 'Nivel ' + i, ind[pre + i]]);
+    if (!rows.length) rows.push(['--', 'No hay niveles cargados']);
+  }
+  const keys = rows.filter(r => r[0] !== '--').map(r => r[0]);
+  const H = document.createElement('div'); H.className = 'lvH';
+  H.innerHTML = '<b></b><button class="ghost" data-a="all">Todos</button><button class="ghost" data-a="none">Ninguno</button><button class="ghost" data-a="x">✕</button>';
+  H.querySelector('b').textContent = kind === 'paa' ? 'Niveles PAA' : (isEthBS(state.sym) ? 'Niveles ETH' : 'Niveles BTC');
+  const L = document.createElement('div'); L.className = 'lvL';
+  const paint = () => { L.innerHTML = ''; rows.forEach(([k, t, p]) => {
+    if (k === '--'){ const d = document.createElement('div'); d.className = 'lvSep'; d.textContent = t; L.appendChild(d); return; }
+    const lb = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = ind[k] !== false && !!ind[k];
+    c.onchange = () => indToggle(() => { ind[k] = c.checked; if (kind === 'paa') ind.showAnual = true; else ind.showBtc = true; });
+    const sp = document.createElement('span'); sp.textContent = t; const sm = document.createElement('small'); sm.textContent = p != null && isFinite(p) ? fmt(p) : '';
+    lb.append(c, sp, sm); L.appendChild(lb); }); };
+  paint();
+  H.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'x') return lvClose();
+    indToggle(() => { keys.forEach(k => ind[k] = a === 'all'); if (kind === 'paa') ind.showAnual = true; else ind.showBtc = true; }); paint(); };
+  pop.append(H, L); document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), w = 280;
+  pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left - 60)) + 'px';
+  pop.style.top = Math.min(r.bottom + 6, innerHeight - 120) + 'px';
+}
+$('lvPaaC').onclick = e => { e.stopPropagation(); lvOpen('paa', e.currentTarget); };
+$('lvBtcC').onclick = e => { e.stopPropagation(); lvOpen('blue', e.currentTarget); };
+document.addEventListener('pointerdown', e => { const p = $('lvPop'); if (p && !p.contains(e.target) && !e.target.classList.contains('lvCaret')) lvClose(); });
 $('togPaa').onclick = () => indToggle(() => ind.showAnual = !ind.showAnual);
 $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
