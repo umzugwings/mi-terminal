@@ -172,6 +172,11 @@ body.viewer .layout{grid-template-columns:minmax(0,1fr)!important}
 #viewBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:7;background:rgba(41,98,255,.92);color:#fff;font:500 12px system-ui,sans-serif;padding:5px 12px;border-radius:14px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 #shareDlg .shLink{display:flex;gap:6px;margin:8px 0}#shareDlg .shLink input{flex:1;min-width:0}
 #shareDlg ul{list-style:none;padding:0;margin:6px 0 0}#shareDlg li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}#shareDlg li span{flex:1}
+#symName{cursor:pointer;border-radius:5px;padding:1px 4px;margin-left:-4px}#symName:hover{background:var(--accent-soft)}#symName::after{content:" ▾";font-size:.75em;opacity:.6}
+body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
+#symDlg{width:min(420px,94vw);padding:0}#symDlg .sdIn{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line)}#symDlg .sdIn input{flex:1;min-width:0;font-size:15px}
+#symDlg ul{list-style:none;margin:0;padding:4px;max-height:min(60vh,420px);overflow:auto}#symDlg li{padding:9px 10px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:14px}
+#symDlg li:hover,#symDlg li.on{background:var(--accent-soft)}#symDlg li small{color:var(--muted)}#symDlg li.cur{color:var(--accent);font-weight:600}
 #fng{position:absolute;left:8px;bottom:34px;z-index:6;width:84px;padding:4px 4px 3px;border-radius:8px;background:rgba(19,23,34,.72);border:1px solid rgba(255,255,255,.08);text-align:center;cursor:pointer;user-select:none;line-height:1}
 #fng svg{display:block;width:76px;height:42px;margin:0 auto}
 #fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
@@ -714,6 +719,10 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <div id="noteInfo"></div>
   <textarea id="noteTxt" placeholder="Por qué entraste, conteo de Elliott, qué esperabas, cómo lo gestionaste, qué aprendiste…"></textarea>
   <div class="dfoot"><span id="noteSaved">Se guarda solo mientras escribís.</span><button id="noteGo" class="ghost">Ver en el gráfico</button><button id="noteDel" class="ghost del">Quitar del registro</button></div>
+</dialog>
+<dialog id="symDlg">
+  <div class="sdIn"><input id="sdQ" placeholder="Buscar o escribir: SOL, XRPUSD bitstamp…" autocomplete="off" spellcheck="false"><button id="sdClose" class="ghost">Cerrar</button></div>
+  <ul id="sdList"></ul>
 </dialog>
 <dialog id="shareDlg">
   <div class="dhead"><h2>Compartir gráfico</h2><button id="shClose" class="ghost">Cerrar</button></div>
@@ -1267,7 +1276,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '14/12/2026 00:30';
+const APP_VER = '14/12/2026 13:40';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1484,6 +1493,29 @@ async function addSym(){
   selectSym(s);
 }
 $('addBtn').onclick = addSym;
+/* buscador rápido de activos: tocando el nombre del activo arriba (sirve en cada panel de varios gráficos y en el teléfono) */
+function sdAll(){ const o = []; groups.forEach(g => g.syms.forEach(x => { if (!o.some(y => y.s === x)) o.push({ s: x, g: g.name }); })); return o; }
+function sdRender(){
+  const q = $('sdQ').value.trim().toUpperCase().replace(/\s+/g, ''), L = $('sdList'); L.innerHTML = '';
+  const qq = q.replace('BITSTAMP', '');
+  const items = sdAll().filter(it => !qq || it.s.replace(BS, '').includes(qq) || (q.includes('BITSTAMP') && isBS(it.s) && it.s.includes(qq)));
+  items.slice(0, 200).forEach((it, k) => {
+    const li = document.createElement('li'); if (it.s === state.sym) li.className = 'cur'; if (k === 0 && q) li.classList.add('on');
+    const a = document.createElement('span'); a.textContent = dispName(it.s) + (isBS(it.s) ? ' · Bitstamp' : '');
+    const b = document.createElement('small'); b.textContent = it.g;
+    li.append(a, b); li.onclick = () => { $('symDlg').close(); if (it.s !== state.sym) selectSym(it.s); }; L.appendChild(li);
+  });
+  if (q && !items.some(it => dispName(it.s) === q)){
+    const li = document.createElement('li'); if (!items.length) li.classList.add('on');
+    li.innerHTML = '<span></span><small>buscar y añadir</small>'; li.firstChild.textContent = '＋ ' + $('sdQ').value.trim();
+    li.onclick = () => { $('addInput').value = $('sdQ').value; $('symDlg').close(); addSym(); }; L.appendChild(li);
+  }
+}
+$('symName').onclick = () => { if (VIEW) return; $('sdQ').value = ''; sdRender(); $('symDlg').showModal(); if (!IS_PHONE) $('sdQ').focus(); };
+$('sdQ').oninput = sdRender;
+$('sdQ').onkeydown = e => { if (e.key === 'Enter'){ const li = $('sdList').querySelector('li.on') || $('sdList').querySelector('li'); if (li) li.click(); } };
+$('sdClose').onclick = () => $('symDlg').close();
+$('symDlg').addEventListener('click', e => { if (e.target === $('symDlg')) $('symDlg').close(); });
 function renderGroups(){
   $('grpSel').innerHTML = groups.map((g, i) => '<option value="' + i + '">' + g.name.replace(/</g, '&lt;') + ' (' + g.syms.length + ')</option>').join('');
   $('grpSel').value = String(gIdx); renderSortHead();
@@ -2152,7 +2184,8 @@ function drawXh(pw, ph){
   if (touchAim){   // en el teléfono: burbuja con el precio por encima del dedo y un círculo en el punto
     const p = candles.coordinateToPrice(y);
     ctx.save(); ctx.strokeStyle = col.text || css('--text'); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
-    if (p != null){ ctx.font = '600 13px "Instrument Sans", system-ui, sans-serif'; const lb = fmtPrice(p), tw = ctx.measureText(lb).width + 16, bx = Math.max(4, Math.min(pw - tw - 4, x - tw / 2)), by = Math.max(4, y - 78);
+    if (touchAim.fy != null){ ctx.globalAlpha = .5; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(touchAim.fx, touchAim.fy - 14); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+    if (p != null){ ctx.font = '600 13px "Instrument Sans", system-ui, sans-serif'; const lb = fmtPrice(p), tw = ctx.measureText(lb).width + 16, bx = Math.max(4, Math.min(pw - tw - 4, x - tw / 2)), by = Math.max(4, y - 44);
       ctx.fillStyle = css('--surface'); ctx.strokeStyle = css('--line'); ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx, by, tw, 24, 6) : ctx.rect(bx, by, tw, 24); ctx.fill(); ctx.stroke();
       ctx.fillStyle = css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(lb, bx + 8, by + 12); }
     ctx.restore();
@@ -2800,10 +2833,12 @@ function finish(d){
 }
 // En el teléfono el dedo tapa el punto: mientras apoyás el dedo se muestra la cruz y el precio,
 // lo acomodás arrastrando y el punto se fija recién al levantar el dedo.
+// el punto queda 70 px por encima del dedo, así el dedo no lo tapa
+const TOUCH_OFF = 70, touchOff = p => ({ x: p.x, y: Math.max(2, p.y - TOUCH_OFF), fx: p.x, fy: p.y });
 cv.addEventListener('pointerdown', e => {
   if (tool === 'cursor') return;
   if (e.pointerType === 'touch' && tool !== 'pencil'){
-    const p = pt(e); touchAim = p; xhOwn = { x: p.x, y: p.y }; downPt = null;
+    const p = touchOff(pt(e)); touchAim = p; xhOwn = { x: p.x, y: p.y }; downPt = null;
     try { cv.setPointerCapture(e.pointerId); } catch {}
     if (draft){ const q = tpAt(p.x, p.y); if (q) draft.pts[draft.pts.length - 1] = q; }
     else if (tool === 'fib' || tool === 'fibext') fibGuide = tpAt(p.x, p.y);
@@ -2856,7 +2891,7 @@ let fibGuide = null;
 cv.addEventListener('pointerleave', () => { if (touchAim) return; fibGuide = null; xhOwn = null; });
 cv.addEventListener('pointercancel', () => { touchAim = null; xhOwn = null; fibGuide = null; });
 cv.addEventListener('pointermove', e => {
-  { const p0 = pt(e); xhOwn = { x: p0.x, y: p0.y }; if (touchAim){ touchAim = p0; e.preventDefault(); } }
+  { let p0 = pt(e); if (touchAim){ p0 = touchOff(p0); touchAim = p0; e.preventDefault(); } xhOwn = { x: p0.x, y: p0.y }; }
   if (!draft){ if (tool === 'fib' || tool === 'fibext'){ const p = pt(e); fibGuide = tpAt(p.x, p.y); } return; }
   fibGuide = null;
   const { x, y } = pt(e), q = tpAt(x, y); if (!q) return;
