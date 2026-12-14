@@ -592,6 +592,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
       <span id="selTplBox"><select id="selTpl" title="Plantilla"></select><button id="selTplEdit" class="ghost" title="Editar niveles y guardar plantillas">Niveles y plantillas…</button><label class="chk"><input type="checkbox" id="selTrend"> Diagonal</label><label class="chk"><input type="checkbox" id="selExt"> Extender</label><label class="chk"><input type="checkbox" id="selFill"> Fondo</label><label class="chk"><input type="checkbox" id="selLbl"> Niveles</label><label class="chk"><input type="checkbox" id="selPrc"> Precios</label><label class="chk"><input type="checkbox" id="selRight"> A la derecha</label></span>
       <button id="selPos" class="ghost" title="Escribir precios exactos y porcentajes de cada entrada y objetivo">Ajustar niveles</button>
       <button id="selTrade" class="ghost" title="Llevar esta posición al registro de trades">📒 Al registro</button>
+      <button id="selTfs" class="ghost" title="Elegir en qué temporalidades se ve este dibujo">⏱ Todas</button>
       <button id="selLock" class="ghost" title="Bloquear: no se mueve al arrastrar">🔓</button>
       <button id="selDel" class="ghost del" title="Borrar (tecla Supr)">Borrar</button>
     </div>
@@ -1281,7 +1282,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '14/12/2026 22:40';
+const APP_VER = '14/12/2026 23:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1422,6 +1423,7 @@ function updateHeader(){
 
 /* ---------- Temporalidades ---------- */
 function renderTfs(){
+  try { if (lvPopKind === 'tfs') lvClose(); const d = selected(); if (d && !tfVis(d)) select(null); } catch {}   // al cambiar de temporalidad: soltar un dibujo que acá no se ve
   { const m = $('tfMob'); if (m){ m.innerHTML = TF.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join(''); m.value = state.tf; } }
   $('tfs').innerHTML = '';
   const go = v => { state.tf = v; LS.set('mt.state', state); renderTfs(); load(); };
@@ -1601,7 +1603,8 @@ function addDrawing(d){
 let scens = LS.get('mt.scen', {}), scenAct = {};   // al abrir, siempre se dibuja en General; un escenario se activa solo a mano
 const scenList = () => scens[state.sym] || (scens[state.sym] = []);
 const scenActive = () => { const id = scenAct[state.sym]; return id ? scenList().find(z => z.id === id) || null : null; };
-const scenOn = d => { if (!d.scen) return true; const z = (scens[state.sym] || []).find(x => x.id === d.scen); return !z || z.on !== false; };
+const tfVis = d => !d.tfs || !d.tfs.length || d.tfs.includes(state.tf);
+const scenOn = d => { if (!tfVis(d)) return false; if (!d.scen) return true; const z = (scens[state.sym] || []).find(x => x.id === d.scen); return !z || z.on !== false; };
 const scenSave = () => LS.set('mt.scen', scens);
 
 function timeToX(t){
@@ -2418,7 +2421,8 @@ function updateSelBar(){
     if (a){ bar.hidden = false; $('selName').textContent = 'Alerta ' + fmtPrice(a.price) + ' (arrástrala para moverla)'; SEL_CTRL.forEach(id => $(id).hidden = true); return; }
     selAlert = null;
   }
-  SEL_CTRL.forEach(id => $(id).hidden = true); if (d) $('selLock').hidden = false;
+  SEL_CTRL.forEach(id => $(id).hidden = true); if (d) $('selLock').hidden = false; $('selTfs').hidden = !d;
+  if (d) $('selTfs').textContent = '⏱ ' + (!d.tfs || !d.tfs.length ? 'Todas' : d.tfs.length === 1 ? (TF.find(t => t[0] === d.tfs[0]) || ['', d.tfs[0]])[1] : d.tfs.length + ' temp.');
   if (!d){ bar.hidden = true; return; }
   bar.hidden = false;
   $('selName').textContent = (TOOLS[d.type] || {}).name || 'Dibujo';
@@ -3839,9 +3843,40 @@ function lvOpen(kind, btn){
   pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left - 60)) + 'px';
   pop.style.top = Math.min(r.bottom + 6, innerHeight - 120) + 'px';
 }
+/* En qué temporalidades se ve cada dibujo (como en TradingView) */
+function tfsOpen(btn){
+  const d = selected(); if (!d) return;
+  if (lvPopKind === 'tfs'){ lvClose(); return; }
+  lvClose(); lvPopKind = 'tfs';
+  const pop = document.createElement('div'); pop.id = 'lvPop';
+  const all = TF.map(t => t[0]), cur = all.indexOf(state.tf);
+  const H = document.createElement('div'); H.className = 'lvH'; H.innerHTML = '<b>Se ve en…</b><button class="ghost" data-a="x">✕</button>';
+  const Q = document.createElement('div'); Q.className = 'lvL'; Q.style.display = 'flex'; Q.style.flexWrap = 'wrap'; Q.style.gap = '4px'; Q.style.borderBottom = '1px solid var(--line)'; Q.style.paddingBottom = '6px';
+  [['all', 'Todas'], ['only', 'Solo esta'], ['up', 'Esta y mayores'], ['down', 'Esta y menores']].forEach(([a, t]) => { const b = document.createElement('button'); b.className = 'ghost'; b.dataset.a = a; b.textContent = t; Q.appendChild(b); });
+  const L = document.createElement('div'); L.className = 'lvL';
+  const set = list => {
+    if (!list.length || list.length === all.length) delete d.tfs; else d.tfs = list;
+    saveDraw(); renderPriceLines(); renderTree(); paint2();
+    if (!tfVis(d)){ lvClose(); select(null); toast('El dibujo quedó oculto en ' + (TF[cur] || ['', state.tf])[1] + '. Se ve en las temporalidades que elegiste.'); return; }
+    updateSelBar();
+  };
+  const paint2 = () => { L.innerHTML = ''; TF.forEach(([k, name]) => {
+    const lb = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = !d.tfs || !d.tfs.length || d.tfs.includes(k);
+    c.onchange = () => { const now = [...L.querySelectorAll('input')].map((x, i) => x.checked ? all[i] : null).filter(Boolean); set(now); };
+    const sp = document.createElement('span'); sp.textContent = name + (k === state.tf ? '  (esta)' : ''); lb.append(c, sp); L.appendChild(lb); }); };
+  paint2();
+  H.onclick = e => { if (e.target.dataset.a === 'x') lvClose(); };
+  Q.onclick = e => { const a = e.target.dataset.a; if (!a) return;
+    set(a === 'all' ? all : a === 'only' ? [state.tf] : a === 'up' ? all.slice(cur) : all.slice(0, cur + 1)); };
+  pop.append(H, Q, L); document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), w = 280;
+  pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left)) + 'px';
+  const top = r.top - 6 - Math.min(innerHeight * .7, 520); pop.style.top = (top > 6 ? top : Math.min(r.bottom + 6, innerHeight - 200)) + 'px';
+}
+$('selTfs').onclick = e => { e.stopPropagation(); tfsOpen(e.currentTarget); };
 $('lvPaaC').onclick = e => { e.stopPropagation(); lvOpen('paa', e.currentTarget); };
 $('lvBtcC').onclick = e => { e.stopPropagation(); lvOpen('blue', e.currentTarget); };
-document.addEventListener('pointerdown', e => { const p = $('lvPop'); if (p && !p.contains(e.target) && !e.target.classList.contains('lvCaret')) lvClose(); });
+document.addEventListener('pointerdown', e => { const p = $('lvPop'); if (p && !p.contains(e.target) && !e.target.classList.contains('lvCaret') && e.target.id !== 'selTfs') lvClose(); });
 $('togPaa').onclick = () => indToggle(() => ind.showAnual = !ind.showAnual);
 $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
@@ -3929,10 +3964,10 @@ function renderTree(){
   const list = symDraw().slice().reverse();
   if (!list.length){ ud.innerHTML = '<li class="empty">Sin dibujos en ' + state.sym + '</li>'; return; }
   list.forEach(d => {
-    const li = document.createElement('li'); if (d.id === sel) li.classList.add('sel'); if (d.hidden) li.classList.add('off');
+    const li = document.createElement('li'); if (d.id === sel) li.classList.add('sel'); if (d.hidden) li.classList.add('off'); if (!tfVis(d)){ li.classList.add('off'); li.title = 'No se ve en esta temporalidad'; }
     const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = d.color || (TOOLS[d.type] && TOOLS[d.type].labels ? (EW_DEG[d.deg != null ? d.deg : ewDeg] || EW_DEG[4]).c : col.draw);
     const sp = document.createElement('span'); sp.className = 'tn'; sp.textContent = treeName(d); sp.title = 'Seleccionar';
-    sp.onclick = () => { if (d.hidden) return toast('Está oculto: muéstralo con el ojo para seleccionarlo.'); setTool('cursor'); select(d.id); };
+    sp.onclick = () => { if (d.hidden) return toast('Está oculto: muéstralo con el ojo para seleccionarlo.'); if (!tfVis(d)) return toast('Este dibujo no se ve en esta temporalidad. Se ve en: ' + d.tfs.map(k => (TF.find(t => t[0] === k) || ['', k])[1]).join(', ') + '.'); setTool('cursor'); select(d.id); };
     li.append(sw, sp,
       treeBtn(d.hidden ? EYE_OFF : EYE, d.hidden ? 'Mostrar' : 'Ocultar', () => { d.hidden = !d.hidden; if (d.hidden && sel === d.id) select(null); saveDraw(); renderPriceLines(); }),
       treeBtn(d.locked ? LOCK : UNLOCK, d.locked ? 'Desbloquear' : 'Bloquear', () => { d.locked = !d.locked; saveDraw(); updateSelBar(); }, d.locked),
