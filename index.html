@@ -1293,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 19:58';
+const APP_VER = '19/12/2026 20:20';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3204,7 +3204,7 @@ const IND_SCHEMA = [
   { sec: 'EMA y Pivotes ZS', f: [
     ['showEma', 'bool', true, 'Mostrar EMA'], ['emaLen', 'int', 12, 'Ema Periods', 1, 500],
     ['emaStep', 'bool', true, 'EMA escalonada'], ['colEma', 'color', '#ffffff', 'Color EMA'], ['thEma', 'int', 2, 'Grosor EMA', 1, 4],
-    ['showZs', 'bool', true, 'Mostrar Pivotes (techos y suelos)'], ['zsLen', 'int', 100, 'Periodos (minutos por tramo)', 1, 1440],
+    ['showZs', 'bool', true, 'Mostrar Pivotes (techos y suelos)'], ['zsLen', 'int', 400, 'Periodos (minutos por tramo)', 1, 1440],
     ['zsShown', 'int', 100, 'Tramos visibles', 1, 500],
     ['colRes', 'color', '#b71c1c', 'Resistencia (techo)'], ['colSop', 'color', '#ffeb3b', 'Soporte (suelo)'], ['thZs', 'int', 2, 'Grosor techos / suelos', 1, 5],
     ['showMarks', 'bool', true, 'Mostrar símbolos de contacto'], ['margin', 'num', 0.05, 'Margen de contacto %', 0, 2, 0.01],
@@ -3312,7 +3312,8 @@ for (let i = 1; i <= 14; i++) if (ind['btc' + i] === 36425){ ind['btc' + i] = 34
 if (!ind.ztMig100){ if (ind.ztLast === 20) ind.ztLast = 100; ind.ztMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }
 if (!ind.ztMigDisp){ ind.ztTouch = false; ind.ztMigDisp = true; if (!VIEW) LS.set('mt.ind', ind); }   // trades solo desde los pivotes del gráfico
 if (!ind.ztMigOff){ ind.ztTrend = 0; ind.ztAge = 0; ind.ztMigOff = true; if (!VIEW) LS.set('mt.ind', ind); }   // filtros opcionales: apagados salvo que Manuel los active
-if (!ind.zsMig100){ if (ind.zsLen === 400) ind.zsLen = 100; if (ind.zsShown === 60) ind.zsShown = 100; ind.zsMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }   // tramos de 100 min como el original de TradingView
+if (!ind.zsMig100){ if (ind.zsShown === 60) ind.zsShown = 100; ind.zsMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }
+if (!ind.zsMig400){ ind.zsLen = 400; ind.zsMig400 = true; if (!VIEW) LS.set('mt.ind', ind); }   // tramos de 400 min, como el original (EMA 12 / 400)
 if (!ind.swMig2){ if (ind.swDAtr === 2) ind.swDAtr = 1.5; ind.swMig2 = true; if (!VIEW) LS.set('mt.ind', ind); }   // nuevo stop del diario tras el análisis de BTC
 let indRes = null, dailyBars = [], dailySym = '';
 const sqzHist = chart.addHistogramSeries({ priceScaleId: 'sqz', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
@@ -3441,40 +3442,53 @@ function ztCalc(){
   let et = null, annulled = 0;   // EMA de tendencia
   if (ind.ztTrend > 0){ const a = 2 / (ind.ztTrend + 1); let x = NaN; et = bars.map((b, k) => { x = isNaN(x) ? b.close : a * b.close + (1 - a) * x; return k >= ind.ztTrend ? x : NaN; }); }
   const src = ((ind.ztTouch ? indRes.touchMarks : indRes.dispMarks) || []).filter(m => m.i != null && m.i < n - 1).sort((a, b) => a.i - b.i);
-  for (const [k, mk] of src.entries()){
-    const i = mk.i, dir = mk.up ? 1 : -1;
-    const opp = src.slice(k + 1).find(m => m.up !== mk.up && m.i > i), oppI = opp ? opp.i : Infinity;   // escudo contrario: cancela la orden si todavía no entró
-    if (i == null || i >= n - 1) continue;   // la vela que se está formando todavía no da señal: el trade se confirma a vela cerrada
-    if (dir > 0 ? !ind.ztLong : !ind.ztShort) continue;
-    if (ind.ztAge > 0 && mk.ext != null && i - mk.ext < ind.ztAge) continue;
-    if (et && !(dir > 0 ? bars[i].close > et[i] : bars[i].close < et[i])) continue;
-    const e = ema[i]; if (isNaN(e)) continue;
-    const sl0 = dir > 0 ? mk.p * (1 - ind.ztSl / 100) : mk.p * (1 + ind.ztSl / 100);
-    const risk = (e - sl0) * dir; if (!(risk > 0)) continue;
-    if (ind.ztMaxSl > 0 && risk / e * 100 > ind.ztMaxSl){ annulled++; continue; }   // stop demasiado lejos: se anula
-    const t = { i, dir, e, sl0, sl: sl0, tp: e + dir * ind.ztTp * risk, risk, st: 'pend', f: null, x: null, r: null, beOn: false, time: bars[i].time };
-    const canc = ind.ztCancel > 0 ? e + dir * ind.ztCancel * risk : null;
-    for (let j = i + 1; j < n; j++){
-      const b = bars[j], L = dir > 0;
+  // Recorrido vela a vela (el orden importa):
+  // 1) un escudo contrario cancela la orden que todavía no entró (manda el nuevo);
+  // 2) si una orden se cancela porque el precio llegó a 1,5R sin volver a la entrada, durante 24 velas (2 horas en 5m)
+  //    se ignoran los escudos del lado contrario: el precio mostró fuerza para ese lado.
+  const ZT_LOCK = 24, byBar = new Map(), act = [];
+  src.forEach(m => { if (!byBar.has(m.i)) byBar.set(m.i, []); byBar.get(m.i).push(m); });
+  let lock = null, blocked = 0;
+  const i0 = src.length ? src[0].i : n;
+  for (let j = i0; j < n; j++){
+    const b = bars[j];
+    let mks = byBar.get(j) || [];
+    mks = mks.filter(m => { const d = m.up ? 1 : -1; if (lock && d !== lock.dir && j <= lock.until){ blocked++; return false; } return true; });
+    for (const m of mks){ const d = m.up ? 1 : -1; for (const t of act) if (t.st === 'pend' && t.dir !== d){ t.st = 'canc'; t.x = j; t.why = 'contraria'; } }
+    for (const t of act){
+      if (t.st !== 'pend' && t.st !== 'open') continue;
+      const L = t.dir > 0, e = t.e;
       if (t.st === 'pend'){
-        if (j >= oppI){ t.st = 'canc'; t.x = j; t.why = 'contraria'; break; }   // salió un escudo para el otro lado antes de entrar: manda el nuevo
         if (L ? b.low <= e : b.high >= e){ t.st = 'open'; t.f = j;
-          if (L ? b.low <= t.sl : b.high >= t.sl){ t.st = 'done'; t.x = j; t.r = -1; t.res = 'sl'; break; }   // misma vela: cuenta como pérdida
+          if (L ? b.low <= t.sl : b.high >= t.sl){ t.st = 'done'; t.x = j; t.r = -1; t.res = 'sl'; }   // misma vela: cuenta como pérdida
           continue; }
-        if (canc != null && (L ? b.high >= canc : b.low <= canc)){ t.st = 'canc'; t.x = j; break; }
+        if (t.canc != null && (L ? b.high >= t.canc : b.low <= t.canc)){ t.st = 'canc'; t.x = j; t.why = '1.5r'; lock = { dir: t.dir, until: j + ZT_LOCK }; }
         continue;
       }
       const hitS = L ? b.low <= t.sl : b.high >= t.sl, hitT = L ? b.high >= t.tp : b.low <= t.tp;
-      if (hitS){ t.st = 'done'; t.x = j; t.r = t.beOn ? 0 : -1; t.res = t.beOn ? 'be' : 'sl'; break; }
-      if (hitT){ t.st = 'done'; t.x = j; t.r = ind.ztTp; t.res = 'tp'; break; }
-      if (ind.ztBe > 0 && !t.beOn && ((L ? b.high : b.low) - e) * dir >= ind.ztBe * risk){ t.beOn = true; t.sl = e; }
+      if (hitS){ t.st = 'done'; t.x = j; t.r = t.beOn ? 0 : -1; t.res = t.beOn ? 'be' : 'sl'; continue; }
+      if (hitT){ t.st = 'done'; t.x = j; t.r = ind.ztTp; t.res = 'tp'; continue; }
+      if (ind.ztBe > 0 && !t.beOn && ((L ? b.high : b.low) - e) * t.dir >= ind.ztBe * t.risk){ t.beOn = true; t.sl = e; }
     }
-    out.push(t);
+    for (let k = act.length - 1; k >= 0; k--) if (act[k].st !== 'pend' && act[k].st !== 'open') act.splice(k, 1);
+    for (const mk of mks){
+      const i = j, dir = mk.up ? 1 : -1;
+      if (dir > 0 ? !ind.ztLong : !ind.ztShort) continue;
+      if (ind.ztAge > 0 && mk.ext != null && i - mk.ext < ind.ztAge) continue;
+      if (et && !(dir > 0 ? bars[i].close > et[i] : bars[i].close < et[i])) continue;
+      const e = ema[i]; if (isNaN(e)) continue;
+      const sl0 = dir > 0 ? mk.p * (1 - ind.ztSl / 100) : mk.p * (1 + ind.ztSl / 100);
+      const risk = (e - sl0) * dir; if (!(risk > 0)) continue;
+      if (ind.ztMaxSl > 0 && risk / e * 100 > ind.ztMaxSl){ annulled++; continue; }   // stop demasiado lejos: se anula
+      const t = { i, dir, e, sl0, sl: sl0, tp: e + dir * ind.ztTp * risk, risk, st: 'pend', f: null, x: null, r: null, beOn: false, time: bars[i].time,
+        canc: ind.ztCancel > 0 ? e + dir * ind.ztCancel * risk : null };
+      out.push(t); act.push(t);
+    }
   }
   const done = out.filter(t => t.st === 'done'), w = done.filter(t => t.r > 0), l = done.filter(t => t.r < 0);
   let s = 0, worst = 0; done.slice().sort((a, b) => a.x - b.x).forEach(t => { if (t.r < 0){ s++; worst = Math.max(worst, s); } else if (t.r > 0) s = 0; });
   const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0);
-  const res = { list: out, stats: { n: done.length, win: done.length ? w.length / done.length : 0, be: done.filter(t => t.r === 0).length, tot: gw - gl, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), worst, canc: out.filter(t => t.st === 'canc').length, annulled, open: out.filter(t => t.st === 'open').length, pend: out.filter(t => t.st === 'pend').length } };
+  const res = { list: out, stats: { n: done.length, win: done.length ? w.length / done.length : 0, be: done.filter(t => t.r === 0).length, tot: gw - gl, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), worst, canc: out.filter(t => t.st === 'canc').length, annulled, blocked, open: out.filter(t => t.st === 'open').length, pend: out.filter(t => t.st === 'pend').length } };
   ztCache = { key, res };
   return res;
 }
@@ -3524,7 +3538,7 @@ function ztDraw(pw){
   if (ind.ztStats){
     const S = R.stats, pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
     const L = [['Trades ZS 5m · ' + S.n + ' cerrados en el historial']];
-    if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · BE ' + S.be + ' · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas · Canceladas: ' + S.canc + ' · Anulados (stop > ' + ind.ztMaxSl + ' %): ' + S.annulled, css('--muted')]);
+    if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · BE ' + S.be + ' · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas · Canceladas: ' + S.canc + ' · Anulados (stop > ' + ind.ztMaxSl + ' %): ' + S.annulled + ' · Bloqueados: ' + (S.blocked || 0), css('--muted')]);
     L.push([S.open + ' abiertos · ' + S.pend + ' órdenes esperando', css('--muted')]);
     box(L, 8, y0);
   }
