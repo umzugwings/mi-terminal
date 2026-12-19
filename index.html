@@ -1292,7 +1292,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 02:45';
+const APP_VER = '19/12/2026 03:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3637,26 +3637,32 @@ function indCompute(){
   // Tramos ZS: bloques de N minutos contados desde las 00:00 UTC
   const zs = ind.zsLen * 60, m = ind.margin / 100, blocks = [], marks = [];
   const key = u => { const day = Math.floor(u / 86400); return day * 10000 + Math.floor((u - day * 86400) / zs); };
-  // Un símbolo solo puede salir en una vela POSTERIOR a la que hizo el techo (hiI) o el suelo (loI), nunca en la misma
-  const touch = (i, hi, lo, hiI, loI) => {
-    const b = bars[i], e = ema[i];
-    if (isNaN(e) || e < Math.min(b.open, b.close) || e > Math.max(b.open, b.close)) return;
-    if (i > hiI && b.high >= hi * (1 - m)) marks.push({ t: b.time, p: hi, up: false });
-    if (i > loI && b.low <= lo * (1 + m)) marks.push({ t: b.time, p: lo, up: true });
+  // Pivote: después de que una vela POSTERIOR a la que hizo el techo (o el suelo) lo toca, la primera vela que
+  // cruza la EMA marca el símbolo: hacia abajo en techos (rojo), hacia arriba en suelos (amarillo). Todo dentro del mismo tramo.
+  const crossDn = i => { const b = bars[i], e = ema[i], pe = ema[i - 1]; if (isNaN(e)) return false;
+    return b.close < e && (b.open >= e || (i > 0 && !isNaN(pe) && bars[i - 1].close >= pe)); };
+  const crossUp = i => { const b = bars[i], e = ema[i], pe = ema[i - 1]; if (isNaN(e)) return false;
+    return b.close > e && (b.open <= e || (i > 0 && !isNaN(pe) && bars[i - 1].close <= pe)); };
+  const step = (st, i, hi, lo, hiI, loI) => {
+    const b = bars[i];
+    if (i > hiI && b.high >= hi * (1 - m)) st.armH = true;
+    if (i > loI && b.low <= lo * (1 + m)) st.armL = true;
+    if (st.armH && i > hiI && crossDn(i)){ marks.push({ t: b.time, p: hi, up: false }); st.armH = false; }
+    if (st.armL && i > loI && crossUp(i)){ marks.push({ t: b.time, p: lo, up: true }); st.armL = false; }
   };
-  let cur = null;
+  let cur = null, st = null;
   for (let i = 0; i < n; i++){
     const k = key(U(i)), b = bars[i];
-    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; }
+    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; st = { armH: false, armL: false }; }
     else {
       cur.t2 = b.time; cur.i2 = i;
-      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; }
-      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; }
+      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; st.armH = false; }
+      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; st.armL = false; }
     }
-    if (!ind.repaint) touch(i, cur.hi, cur.lo, cur.hiI, cur.loI);
+    if (!ind.repaint) step(st, i, cur.hi, cur.lo, cur.hiI, cur.loI);
   }
   if (cur) blocks.push(cur);
-  if (ind.repaint) blocks.forEach(bl => { for (let i = bl.i1; i <= bl.i2; i++) touch(i, bl.hi, bl.lo, bl.hiI, bl.loI); });
+  if (ind.repaint) blocks.forEach(bl => { const s2 = { armH: false, armL: false }; for (let i = bl.i1; i <= bl.i2; i++) step(s2, i, bl.hi, bl.lo, bl.hiI, bl.loI); });
   R.blocks = blocks.slice(-ind.zsShown);
   const firstT = R.blocks.length ? R.blocks[0].t1 : Infinity;
   R.marks = marks.filter(mk => mk.t >= firstT);
