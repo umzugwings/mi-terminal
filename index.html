@@ -1293,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 05:10';
+const APP_VER = '19/12/2026 19:58';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3440,8 +3440,10 @@ function ztCalc(){
   const ema = indRes.ema, out = [];
   let et = null, annulled = 0;   // EMA de tendencia
   if (ind.ztTrend > 0){ const a = 2 / (ind.ztTrend + 1); let x = NaN; et = bars.map((b, k) => { x = isNaN(x) ? b.close : a * b.close + (1 - a) * x; return k >= ind.ztTrend ? x : NaN; }); }
-  for (const mk of (ind.ztTouch ? indRes.touchMarks : indRes.dispMarks) || []){
+  const src = ((ind.ztTouch ? indRes.touchMarks : indRes.dispMarks) || []).filter(m => m.i != null && m.i < n - 1).sort((a, b) => a.i - b.i);
+  for (const [k, mk] of src.entries()){
     const i = mk.i, dir = mk.up ? 1 : -1;
+    const opp = src.slice(k + 1).find(m => m.up !== mk.up && m.i > i), oppI = opp ? opp.i : Infinity;   // escudo contrario: cancela la orden si todavía no entró
     if (i == null || i >= n - 1) continue;   // la vela que se está formando todavía no da señal: el trade se confirma a vela cerrada
     if (dir > 0 ? !ind.ztLong : !ind.ztShort) continue;
     if (ind.ztAge > 0 && mk.ext != null && i - mk.ext < ind.ztAge) continue;
@@ -3455,6 +3457,7 @@ function ztCalc(){
     for (let j = i + 1; j < n; j++){
       const b = bars[j], L = dir > 0;
       if (t.st === 'pend'){
+        if (j >= oppI){ t.st = 'canc'; t.x = j; t.why = 'contraria'; break; }   // salió un escudo para el otro lado antes de entrar: manda el nuevo
         if (L ? b.low <= e : b.high >= e){ t.st = 'open'; t.f = j;
           if (L ? b.low <= t.sl : b.high >= t.sl){ t.st = 'done'; t.x = j; t.r = -1; t.res = 'sl'; break; }   // misma vela: cuenta como pérdida
           continue; }
