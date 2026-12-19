@@ -1293,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 05:00';
+const APP_VER = '19/12/2026 05:10';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3261,8 +3261,8 @@ const IND_SCHEMA = [
     ['ztCancel', 'num', 1.5, 'Cancelar la orden si llega a +N R sin dar entrada (0 = nunca)', 0, 20, 0.1],
     ['ztTouch', 'bool', true, 'Exigir que el precio vuelva a tocar el techo/suelo antes del cruce'],
     ['ztTouchM', 'num', 0.1, 'Margen del toque %', 0, 2, 0.01],
-    ['ztTrend', 'int', 200, 'Filtro de tendencia: solo a favor de la EMA N de 5 min (0 = sin filtro)', 0, 1000],
-    ['ztAge', 'int', 3, 'Velas mínimas entre el techo/suelo y el cruce de la EMA (0 = sin filtro)', 0, 50],
+    ['ztTrend', 'int', 0, 'Filtro de tendencia: solo a favor de la EMA N de 5 min (0 = sin filtro)', 0, 1000],
+    ['ztAge', 'int', 0, 'Velas mínimas entre el techo/suelo y el cruce de la EMA (0 = sin filtro)', 0, 50],
     ['ztLong', 'bool', true, 'Largos (marcas amarillas)'], ['ztShort', 'bool', true, 'Cortos (escudos rojos)'],
     ['ztLast', 'int', 20, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500],
     ['ztStats', 'bool', true, 'Mostrar el resumen de resultados'], ['ztAlert', 'bool', true, 'Avisar con sonido cuando aparece una orden nueva o se llena'],
@@ -3308,6 +3308,7 @@ const IND_DEF = { on: true };
 IND_SCHEMA.forEach(s => s.f.forEach(([k, , d]) => IND_DEF[k] = d));
 let ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {}));
 for (let i = 1; i <= 14; i++) if (ind['btc' + i] === 36425){ ind['btc' + i] = 34373; if (!VIEW) LS.set('mt.ind', ind); }   // nivel corregido por Manuel
+if (!ind.ztMigOff){ ind.ztTrend = 0; ind.ztAge = 0; ind.ztMigOff = true; if (!VIEW) LS.set('mt.ind', ind); }   // filtros opcionales: apagados salvo que Manuel los active
 if (!ind.zsMig100){ if (ind.zsLen === 400) ind.zsLen = 100; if (ind.zsShown === 60) ind.zsShown = 100; ind.zsMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }   // tramos de 100 min como el original de TradingView
 if (!ind.swMig2){ if (ind.swDAtr === 2) ind.swDAtr = 1.5; ind.swMig2 = true; if (!VIEW) LS.set('mt.ind', ind); }   // nuevo stop del diario tras el análisis de BTC
 let indRes = null, dailyBars = [], dailySym = '';
