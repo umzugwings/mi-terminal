@@ -1293,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 05:10';
+const APP_VER = '19/12/2026 05:25';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3259,7 +3259,7 @@ const IND_SCHEMA = [
     ['ztTp', 'num', 1.7, 'Objetivo: veces el riesgo (R)', 0.2, 20, 0.1],
     ['ztBe', 'num', 1, 'Break even: al ir +N R a favor el stop pasa a la entrada (0 = no)', 0, 20, 0.1],
     ['ztCancel', 'num', 1.5, 'Cancelar la orden si llega a +N R sin dar entrada (0 = nunca)', 0, 20, 0.1],
-    ['ztTouch', 'bool', true, 'Exigir que el precio vuelva a tocar el techo/suelo antes del cruce'],
+    ['ztTouch', 'bool', false, 'Modo experimental: señales con toque provisorio (si no, solo los pivotes del gráfico)'],
     ['ztTouchM', 'num', 0.1, 'Margen del toque %', 0, 2, 0.01],
     ['ztTrend', 'int', 0, 'Filtro de tendencia: solo a favor de la EMA N de 5 min (0 = sin filtro)', 0, 1000],
     ['ztAge', 'int', 0, 'Velas mínimas entre el techo/suelo y el cruce de la EMA (0 = sin filtro)', 0, 50],
@@ -3308,6 +3308,7 @@ const IND_DEF = { on: true };
 IND_SCHEMA.forEach(s => s.f.forEach(([k, , d]) => IND_DEF[k] = d));
 let ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {}));
 for (let i = 1; i <= 14; i++) if (ind['btc' + i] === 36425){ ind['btc' + i] = 34373; if (!VIEW) LS.set('mt.ind', ind); }   // nivel corregido por Manuel
+if (!ind.ztMigDisp){ ind.ztTouch = false; ind.ztMigDisp = true; if (!VIEW) LS.set('mt.ind', ind); }   // trades solo desde los pivotes del gráfico
 if (!ind.ztMigOff){ ind.ztTrend = 0; ind.ztAge = 0; ind.ztMigOff = true; if (!VIEW) LS.set('mt.ind', ind); }   // filtros opcionales: apagados salvo que Manuel los active
 if (!ind.zsMig100){ if (ind.zsLen === 400) ind.zsLen = 100; if (ind.zsShown === 60) ind.zsShown = 100; ind.zsMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }   // tramos de 100 min como el original de TradingView
 if (!ind.swMig2){ if (ind.swDAtr === 2) ind.swDAtr = 1.5; ind.swMig2 = true; if (!VIEW) LS.set('mt.ind', ind); }   // nuevo stop del diario tras el análisis de BTC
@@ -3432,12 +3433,12 @@ function ztCalc(){
   if (!indRes || !indRes.allMarks || !bars.length) return null;
   if (ind.zt5 && state.tf !== '5m') return null;
   const n = bars.length, last = bars[n - 1];
-  const key = [state.sym, state.tf, n, bars[0].time, last.time, last.close, last.high, last.low, indRes.allMarks.length, (indRes.touchMarks || []).length, ind.ztSl, ind.ztTp, ind.ztBe, ind.ztCancel, ind.ztLong, ind.ztShort, ind.ztTrend, ind.ztAge, ind.ztTouch, ind.ztTouchM, ind.emaLen, ind.zsLen].join('|');
+  const key = [state.sym, state.tf, n, bars[0].time, last.time, last.close, last.high, last.low, indRes.allMarks.length, (indRes.touchMarks || []).length, (indRes.dispMarks || []).map(m => m.i).join(','), ind.ztSl, ind.ztTp, ind.ztBe, ind.ztCancel, ind.ztLong, ind.ztShort, ind.ztTrend, ind.ztAge, ind.ztTouch, ind.ztTouchM, ind.emaLen, ind.zsLen].join('|');
   if (ztCache.key === key) return ztCache.res;
   const ema = indRes.ema, out = [];
   let et = null;   // EMA de tendencia
   if (ind.ztTrend > 0){ const a = 2 / (ind.ztTrend + 1); let x = NaN; et = bars.map((b, k) => { x = isNaN(x) ? b.close : a * b.close + (1 - a) * x; return k >= ind.ztTrend ? x : NaN; }); }
-  for (const mk of (ind.ztTouch ? indRes.touchMarks : indRes.allMarks) || []){
+  for (const mk of (ind.ztTouch ? indRes.touchMarks : indRes.dispMarks) || []){
     const i = mk.i, dir = mk.up ? 1 : -1;
     if (i == null || i >= n - 1) continue;   // la vela que se está formando todavía no da señal: el trade se confirma a vela cerrada
     if (dir > 0 ? !ind.ztLong : !ind.ztShort) continue;
@@ -3801,6 +3802,7 @@ function indCompute(){
   const firstT = R.blocks.length ? R.blocks[0].t1 : Infinity;
   R.marks = marks.filter(mk => mk.t >= firstT);
   R.allMarks = liveMarks; R.touchMarks = touchMarks;
+  R.dispMarks = marks.slice().sort((a, b) => a.i - b.i);   // los pivotes que se ven en el gráfico: de acá salen los Trades ZS
   // Zonas de ruptura: pivotes de L velas a cada lado, las 3 últimas por lado
   const L = ind.pivLen, zh = [], zl = [];
   for (let i = 0; i < n; i++){
