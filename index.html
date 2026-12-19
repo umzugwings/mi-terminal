@@ -1292,7 +1292,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '16/12/2026 00:25';
+const APP_VER = '19/12/2026 02:30';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3202,8 +3202,8 @@ const IND_SCHEMA = [
   { sec: 'EMA y Pivotes ZS', f: [
     ['showEma', 'bool', true, 'Mostrar EMA'], ['emaLen', 'int', 12, 'Ema Periods', 1, 500],
     ['emaStep', 'bool', true, 'EMA escalonada'], ['colEma', 'color', '#ffffff', 'Color EMA'], ['thEma', 'int', 2, 'Grosor EMA', 1, 4],
-    ['showZs', 'bool', true, 'Mostrar Pivotes (techos y suelos)'], ['zsLen', 'int', 400, 'Periodos (minutos por tramo)', 1, 1440],
-    ['zsShown', 'int', 60, 'Tramos visibles', 1, 500],
+    ['showZs', 'bool', true, 'Mostrar Pivotes (techos y suelos)'], ['zsLen', 'int', 100, 'Periodos (minutos por tramo)', 1, 1440],
+    ['zsShown', 'int', 100, 'Tramos visibles', 1, 500],
     ['colRes', 'color', '#b71c1c', 'Resistencia (techo)'], ['colSop', 'color', '#ffeb3b', 'Soporte (suelo)'], ['thZs', 'int', 2, 'Grosor techos / suelos', 1, 5],
     ['showMarks', 'bool', true, 'Mostrar símbolos de contacto'], ['margin', 'num', 0.05, 'Margen de contacto %', 0, 2, 0.01],
     ['repaint', 'bool', true, 'Símbolos como el original (si no, fijos al cerrar la vela)'], ['markSize', 'int', 12, 'Tamaño de símbolos', 6, 30]
@@ -3240,7 +3240,7 @@ const IND_SCHEMA = [
   ]},
   { sec: 'Niveles BTC (solo en BTC)', f: [
     ['showBtc', 'bool', true, 'Mostrar niveles BTC'], ['colBtc', 'color', '#2962ff', 'Color'], ['thBtc', 'int', 2, 'Grosor', 1, 5],
-    ...[175676, 167898, 134943, 109765, 101575, 83366, 71509, 69000, 56750, 51585, 44100, 36425, 28963, 19126]
+    ...[175676, 167898, 134943, 109765, 101575, 83366, 71509, 69000, 56750, 51585, 44100, 34373, 28963, 19126]
       .map((v, i) => ['btc' + (i + 1), 'num', v, 'Nivel ' + (i + 1), 0])
   ]},
   { sec: 'Niveles BTC activos', grid: true, f: Array.from({ length: 14 }, (_, i) => ['btcOn' + (i + 1), 'bool', true, 'Nivel ' + (i + 1)]) },
@@ -3290,6 +3290,8 @@ function blueLevels(){
 const IND_DEF = { on: true };
 IND_SCHEMA.forEach(s => s.f.forEach(([k, , d]) => IND_DEF[k] = d));
 let ind = Object.assign({}, IND_DEF, LS.get('mt.ind', {}));
+for (let i = 1; i <= 14; i++) if (ind['btc' + i] === 36425){ ind['btc' + i] = 34373; if (!VIEW) LS.set('mt.ind', ind); }   // nivel corregido por Manuel
+if (!ind.zsMig100){ if (ind.zsLen === 400) ind.zsLen = 100; if (ind.zsShown === 60) ind.zsShown = 100; ind.zsMig100 = true; if (!VIEW) LS.set('mt.ind', ind); }   // tramos de 100 min como el original de TradingView
 if (!ind.swMig2){ if (ind.swDAtr === 2) ind.swDAtr = 1.5; ind.swMig2 = true; if (!VIEW) LS.set('mt.ind', ind); }   // nuevo stop del diario tras el análisis de BTC
 let indRes = null, dailyBars = [], dailySym = '';
 const sqzHist = chart.addHistogramSeries({ priceScaleId: 'sqz', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
