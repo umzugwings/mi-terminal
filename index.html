@@ -1293,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 05:40';
+const APP_VER = '19/12/2026 05:10';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3770,37 +3770,52 @@ function indCompute(){
   // Tramos ZS: bloques de N minutos contados desde las 00:00 UTC
   const zs = ind.zsLen * 60, m = ind.margin / 100, blocks = [], marks = [];
   const key = u => { const day = Math.floor(u / 86400); return day * 10000 + Math.floor((u - day * 86400) / zs); };
-  // Pivote (comprobado contra TradingView con velas reales): en cada tramo, la primera vela POSTERIOR a la que hizo
-  // el techo que cruza la EMA hacia abajo marca el escudo rojo; la primera posterior al suelo que la cruza hacia arriba,
-  // la marca amarilla. Uno de cada color por tramo (si el tramo hace un techo o suelo nuevo, vuelve a buscar).
-  const crossDn = i => { const b = bars[i], e = ema[i], pe = ema[i - 1]; if (isNaN(e)) return false;
-    return b.close < e && (b.open >= e || (i > 0 && !isNaN(pe) && bars[i - 1].close >= pe)); };
-  const crossUp = i => { const b = bars[i], e = ema[i], pe = ema[i - 1]; if (isNaN(e)) return false;
-    return b.close > e && (b.open <= e || (i > 0 && !isNaN(pe) && bars[i - 1].close <= pe)); };
-  const liveMarks = [], touchMarks = [], mt = (ind.ztTouchM || 0) / 100;   // touchMarks: exigen que el precio vuelva a tocar el techo/suelo (Trades ZS)   // pivotes tal como se veían en el momento (sin mirar el futuro): los usa Trades ZS
-  const step = (st, i, hi, lo, hiI, loI, dst = marks) => {
-    const b = bars[i];
-    if (!st.doneH && i > hiI && crossDn(i)){ dst.push({ t: b.time, p: hi, up: false, i, ext: hiI }); st.doneH = true; }
-    if (!st.doneL && i > loI && crossUp(i)){ dst.push({ t: b.time, p: lo, up: true, i, ext: loI }); st.doneL = true; }
+  // Pivote: regla exacta de "EMA y Pivotes ZS Strategy for Bitcoin v4", sacada de las señales SELL/BUY de TradingView
+  // (97 de 97 señales en 14 días, sin sobrantes). Escudo rojo: la vela cierra por debajo de la EMA habiendo cerrado
+  // por encima en la anterior, entre 1 y 12 velas después de la última vela que tocó el techo del tramo, y sin otro
+  // escudo rojo en las 12 velas anteriores. Al dar la señal, ese toque se consume. Amarillo, igual con el suelo.
+  // En el historial TradingView usa el techo y el suelo FINALES de cada tramo; en vivo, los que lleva hasta ese momento.
+  const ZW = 12, ZC = 12;
+  const crossDn = i => { const e = ema[i], pe = ema[i - 1]; if (i < 1 || isNaN(e) || isNaN(pe)) return false;
+    return bars[i].close < e && bars[i - 1].close >= pe; };
+  const crossUp = i => { const e = ema[i], pe = ema[i - 1]; if (i < 1 || isNaN(e) || isNaN(pe)) return false;
+    return bars[i].close > e && bars[i - 1].close <= pe; };
+  const liveMarks = [], touchMarks = [], mt = (ind.ztTouchM || 0) / 100;   // liveMarks: como se veían en vivo (techo/suelo hasta ese momento)
+  // gen: recorre todas las velas con los niveles que le da lv(i) = [techo, suelo] y devuelve los escudos
+  const gen = lv => {
+    const out = []; let tH = -1e9, tL = -1e9, pH = NaN, pL = NaN, lS = -1e9, lB = -1e9;
+    for (let i = 0; i < n; i++){
+      const [hi, lo] = lv(i), b = bars[i];
+      const s = crossDn(i) && i - tH >= 1 && i - tH <= ZW && i - lS > ZC;
+      const l = crossUp(i) && i - tL >= 1 && i - tL <= ZW && i - lB > ZC;
+      if (s) out.push({ t: b.time, p: pH, up: false, i, ext: tH });
+      if (l) out.push({ t: b.time, p: pL, up: true, i, ext: tL });
+      if (b.high >= hi){ tH = i; pH = hi; }
+      if (b.low <= lo){ tL = i; pL = lo; }
+      if (s){ tH = -1e9; lS = i; }
+      if (l){ tL = -1e9; lB = i; }
+    }
+    return out;
   };
-  let cur = null, st = null, stL = null;
+  let cur = null, stL = null;
+  const runHi = new Array(n), runLo = new Array(n), blkOf = new Array(n);
   for (let i = 0; i < n; i++){
     const k = key(U(i)), b = bars[i];
-    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; st = { doneH: false, doneL: false }; stL = { doneH: false, doneL: false, aH: false, aL: false }; }
+    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; stL = { aH: false, aL: false }; }
     else {
       cur.t2 = b.time; cur.i2 = i;
-      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; st.doneH = false; stL.doneH = false; stL.aH = false; }
-      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; st.doneL = false; stL.doneL = false; stL.aL = false; }
+      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; stL.aH = false; }
+      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; stL.aL = false; }
     }
-    if (!ind.repaint) step(st, i, cur.hi, cur.lo, cur.hiI, cur.loI);
-    step(stL, i, cur.hi, cur.lo, cur.hiI, cur.loI, liveMarks);
+    runHi[i] = cur.hi; runLo[i] = cur.lo; blkOf[i] = cur;
     if (i > cur.hiI && b.high >= cur.hi * (1 - mt)) stL.aH = true;
     if (i > cur.loI && b.low <= cur.lo * (1 + mt)) stL.aL = true;
     if (stL.aH && i > cur.hiI && crossDn(i)){ touchMarks.push({ t: b.time, p: cur.hi, up: false, i, ext: cur.hiI }); stL.aH = false; }
     if (stL.aL && i > cur.loI && crossUp(i)){ touchMarks.push({ t: b.time, p: cur.lo, up: true, i, ext: cur.loI }); stL.aL = false; }
   }
   if (cur) blocks.push(cur);
-  if (ind.repaint) blocks.forEach(bl => { const s2 = { doneH: false, doneL: false }; for (let i = bl.i1; i <= bl.i2; i++) step(s2, i, bl.hi, bl.lo, bl.hiI, bl.loI); });
+  liveMarks.push(...gen(i => [runHi[i], runLo[i]]));
+  marks.push(...(ind.repaint ? gen(i => [blkOf[i].hi, blkOf[i].lo]) : liveMarks));
   R.blocks = blocks.slice(-ind.zsShown);
   const firstT = R.blocks.length ? R.blocks[0].t1 : Infinity;
   R.marks = marks.filter(mk => mk.t >= firstT);
