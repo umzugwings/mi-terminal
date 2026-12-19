@@ -503,6 +503,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
+  <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades</button>
   <span class="sepv"></span>
@@ -1292,7 +1293,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 03:20';
+const APP_VER = '19/12/2026 03:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2172,6 +2173,7 @@ function drawOverlay(){
   if (ctype === 'volc') drawVolCandles(pw);
   drawInd(pw);
   try { swDraw(pw); } catch (e){}
+  try { ztDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3251,6 +3253,17 @@ const IND_SCHEMA = [
     ['liqL10', 'bool', true, 'Apalancamiento 10x'], ['liqL25', 'bool', true, 'Apalancamiento 25x'], ['liqL50', 'bool', true, 'Apalancamiento 50x'], ['liqL100', 'bool', true, 'Apalancamiento 100x'],
     ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
   ]},
+  { sec: 'Trades ZS (pivotes de EMA y Pivotes)', f: [
+    ['showZt', 'bool', false, 'Mostrar trades ZS'], ['zt5', 'bool', true, 'Solo en 5 minutos'],
+    ['ztSl', 'num', 0.01, 'Stop: % por debajo del suelo / por encima del techo', 0, 5, 0.01],
+    ['ztTp', 'num', 1.7, 'Objetivo: veces el riesgo (R)', 0.2, 20, 0.1],
+    ['ztBe', 'num', 1, 'Break even: al ir +N R a favor el stop pasa a la entrada (0 = no)', 0, 20, 0.1],
+    ['ztCancel', 'num', 1.5, 'Cancelar la orden si llega a +N R sin dar entrada (0 = nunca)', 0, 20, 0.1],
+    ['ztLong', 'bool', true, 'Largos (marcas amarillas)'], ['ztShort', 'bool', true, 'Cortos (escudos rojos)'],
+    ['ztLast', 'int', 20, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500],
+    ['ztStats', 'bool', true, 'Mostrar el resumen de resultados'], ['ztAlert', 'bool', true, 'Avisar con sonido cuando aparece una orden nueva o se llena'],
+    ['ztColL', 'color', '#26a69a', 'Color objetivo'], ['ztColS', 'color', '#ef5350', 'Color stop']
+  ]},
   { sec: 'Swing: general', f: [
     ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn15', 'bool', true, 'Usar en 15M'], ['swOn1', 'bool', true, 'Usar en 1H'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
     ['swLast2', 'int', 15, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
@@ -3405,6 +3418,111 @@ function calcRsi(){
   const m = new Array(n).fill(NaN), ML = ind.rsiMaLen;
   for (let i = 0; i < n; i++){ if (i < ML - 1) continue; let t = 0, ok = true; for (let j = i - ML + 1; j <= i; j++){ if (isNaN(r[j])){ ok = false; break; } t += r[j]; } if (ok) m[i] = t / ML; }
   return { r, m };
+}
+/* ---------- Trades ZS: tras cada pivote, orden pendiente donde la EMA cruzó el cuerpo de la vela ----------
+   Señal = vela del pivote (a vela cerrada). Entrada = EMA de esa vela, desde las velas siguientes. Stop = suelo/techo del tramo ± %.
+   Objetivo = N R. Break even en 1:1. Si antes de entrar llega a +1,5R, la orden se cancela. Puede haber varios a la vez. */
+let ztCache = { key: '', res: null }, ztSeen = null;
+function ztCalc(){
+  if (!indRes || !indRes.allMarks || !bars.length) return null;
+  if (ind.zt5 && state.tf !== '5m') return null;
+  const n = bars.length, last = bars[n - 1];
+  const key = [state.sym, state.tf, n, bars[0].time, last.time, last.close, last.high, last.low, indRes.allMarks.length, ind.ztSl, ind.ztTp, ind.ztBe, ind.ztCancel, ind.ztLong, ind.ztShort, ind.emaLen, ind.zsLen].join('|');
+  if (ztCache.key === key) return ztCache.res;
+  const ema = indRes.ema, out = [];
+  for (const mk of indRes.allMarks){
+    const i = mk.i, dir = mk.up ? 1 : -1;
+    if (i == null || i >= n - 1 && false) continue;
+    if (dir > 0 ? !ind.ztLong : !ind.ztShort) continue;
+    const e = ema[i]; if (isNaN(e)) continue;
+    const sl0 = dir > 0 ? mk.p * (1 - ind.ztSl / 100) : mk.p * (1 + ind.ztSl / 100);
+    const risk = (e - sl0) * dir; if (!(risk > 0)) continue;
+    const t = { i, dir, e, sl0, sl: sl0, tp: e + dir * ind.ztTp * risk, risk, st: 'pend', f: null, x: null, r: null, beOn: false, time: bars[i].time };
+    const canc = ind.ztCancel > 0 ? e + dir * ind.ztCancel * risk : null;
+    for (let j = i + 1; j < n; j++){
+      const b = bars[j], L = dir > 0;
+      if (t.st === 'pend'){
+        if (L ? b.low <= e : b.high >= e){ t.st = 'open'; t.f = j;
+          if (L ? b.low <= t.sl : b.high >= t.sl){ t.st = 'done'; t.x = j; t.r = -1; t.res = 'sl'; break; }   // misma vela: cuenta como pérdida
+          continue; }
+        if (canc != null && (L ? b.high >= canc : b.low <= canc)){ t.st = 'canc'; t.x = j; break; }
+        continue;
+      }
+      const hitS = L ? b.low <= t.sl : b.high >= t.sl, hitT = L ? b.high >= t.tp : b.low <= t.tp;
+      if (hitS){ t.st = 'done'; t.x = j; t.r = t.beOn ? 0 : -1; t.res = t.beOn ? 'be' : 'sl'; break; }
+      if (hitT){ t.st = 'done'; t.x = j; t.r = ind.ztTp; t.res = 'tp'; break; }
+      if (ind.ztBe > 0 && !t.beOn && ((L ? b.high : b.low) - e) * dir >= ind.ztBe * risk){ t.beOn = true; t.sl = e; }
+    }
+    out.push(t);
+  }
+  const done = out.filter(t => t.st === 'done'), w = done.filter(t => t.r > 0), l = done.filter(t => t.r < 0);
+  let s = 0, worst = 0; done.slice().sort((a, b) => a.x - b.x).forEach(t => { if (t.r < 0){ s++; worst = Math.max(worst, s); } else if (t.r > 0) s = 0; });
+  const gw = w.reduce((a, t) => a + t.r, 0), gl = -l.reduce((a, t) => a + t.r, 0);
+  const res = { list: out, stats: { n: done.length, win: done.length ? w.length / done.length : 0, be: done.filter(t => t.r === 0).length, tot: gw - gl, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), worst, canc: out.filter(t => t.st === 'canc').length, open: out.filter(t => t.st === 'open').length, pend: out.filter(t => t.st === 'pend').length } };
+  ztCache = { key, res };
+  return res;
+}
+function ztDraw(pw){
+  if (!ind.on || !ind.showZt || !bars.length) return;
+  const Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
+  const R = ztCalc(), y0 = ind.showSwing ? 96 : 8;
+  const box = (lines, x, y) => {
+    ctx.font = '600 11.5px "Instrument Sans", system-ui, sans-serif';
+    const w = Math.max(...lines.map(l => ctx.measureText(l[0]).width)) + 16, h = lines.length * 16 + 8;
+    ctx.fillStyle = css('--surface') + 'e6'; ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 6) : ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+    lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
+  };
+  if (!R){ if (ind.ztStats) box([['Trades ZS: solo en 5 minutos (cambialo en los ajustes).', css('--muted')]], 8, y0); return; }
+  const cL = ind.ztColL, cS = ind.ztColS, bw = Math.max(4, (X(bars.length - 1) - X(Math.max(0, bars.length - 11))) / 10);
+  const list = ind.ztLast > 0 ? R.list.slice(-ind.ztLast) : R.list;
+  ctx.save(); ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const tag = (txt, x, y, c) => { const w = ctx.measureText(txt).width + 8, xx = Math.min(x, pw - w - 2); ctx.fillStyle = c; ctx.fillRect(xx, y - 8, w, 16); ctx.fillStyle = '#fff'; ctx.fillText(txt, xx + 4, y); };
+  for (const t of list){
+    const xs = X(t.i), yE = Y(t.e); if (xs == null || yE == null) continue;
+    const up = t.dir > 0, endI = t.x != null ? t.x : bars.length - 1;
+    let x2 = X(endI); if (x2 == null) continue; if (t.x == null) x2 += bw * 6; x2 = Math.max(x2, xs + bw);
+    if (x2 < 0 || xs > pw) continue;
+    if (t.st === 'pend' || t.st === 'canc'){
+      ctx.strokeStyle = t.st === 'canc' ? css('--muted') : (up ? cL : cS); ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(xs, yE); ctx.lineTo(x2, yE); ctx.stroke(); ctx.setLineDash([]);
+      if (t.st === 'pend'){ tag((up ? 'Orden largo ' : 'Orden corto ') + fmtPrice(t.e), x2 + 3, yE, up ? cL : cS);
+        const yS = Y(t.sl0), yT = Y(t.tp); if (yS != null) tag('SL ' + fmtPrice(t.sl0), x2 + 3, yS, cS); if (yT != null) tag('TP ' + fmtPrice(t.tp), x2 + 3, yT, cL); }
+      else tag('cancelada', x2 + 3, yE, css('--muted'));
+      continue;
+    }
+    const xf = X(t.f), yS = Y(t.sl0), yT = Y(t.tp), yS2 = Y(t.sl); if (xf == null || yS == null || yT == null) continue;
+    ctx.strokeStyle = css('--muted'); ctx.setLineDash([2, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xs, yE); ctx.lineTo(xf, yE); ctx.stroke(); ctx.setLineDash([]);
+    const isOpen = t.st === 'open';
+    ctx.globalAlpha = isOpen ? .22 : .13;
+    ctx.fillStyle = cL; ctx.fillRect(xf, Math.min(yE, yT), x2 - xf, Math.abs(yT - yE));
+    ctx.fillStyle = cS; ctx.fillRect(xf, Math.min(yE, yS), x2 - xf, Math.abs(yS - yE));
+    ctx.globalAlpha = 1; ctx.strokeStyle = css('--text'); ctx.lineWidth = isOpen ? 1.6 : 1; ctx.beginPath(); ctx.moveTo(xf, yE); ctx.lineTo(x2, yE); ctx.stroke();
+    if (t.beOn && yS2 != null){ ctx.strokeStyle = cL; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(xf, yS2); ctx.lineTo(x2, yS2); ctx.stroke(); ctx.setLineDash([]); }
+    if (isOpen){ tag((up ? 'Largo' : 'Corto') + ' abierto' + (t.beOn ? ' · BE' : ''), x2 + 3, yE, up ? cL : cS); tag('TP ' + fmtPrice(t.tp), x2 + 3, yT, cL); tag((t.beOn ? 'SL BE ' : 'SL ') + fmtPrice(t.sl), x2 + 3, t.beOn ? (yS2 ?? yS) : yS, t.beOn ? cL : cS); }
+    else tag(t.res === 'be' ? 'BE 0R' : (t.r > 0 ? '+' : '') + t.r.toFixed(1) + 'R', x2 + 3, t.res === 'tp' ? yT : t.res === 'be' ? yE : yS, t.res === 'tp' ? cL : t.res === 'be' ? css('--muted') : cS);
+  }
+  ctx.restore();
+  if (ind.ztStats){
+    const S = R.stats, pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
+    const L = [['Trades ZS 5m · ' + S.n + ' cerrados en el historial']];
+    if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · BE ' + S.be + ' · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas · Canceladas: ' + S.canc, css('--muted')]);
+    L.push([S.open + ' abiertos · ' + S.pend + ' órdenes esperando', css('--muted')]);
+    box(L, 8, y0);
+  }
+  // aviso de orden nueva o entrada llenada (no al abrir ni al cambiar de activo)
+  const k = state.sym + '|' + state.tf, sig = R.list.filter(t => t.st === 'pend' || t.st === 'open').map(t => t.time + t.st).join(',');
+  if (!ztSeen || ztSeen.k !== k){ ztSeen = { k, sig }; return; }
+  if (sig !== ztSeen.sig){
+    const prev = ztSeen.sig; ztSeen.sig = sig;
+    const nu = R.list.find(t => (t.st === 'pend' || t.st === 'open') && !prev.includes(t.time + t.st));
+    if (nu && ind.ztAlert && !replay){
+      const msg = 'Trades ZS ' + dispName(state.sym) + ': ' + (nu.st === 'pend' ? 'orden ' : 'entrada ') + (nu.dir > 0 ? 'larga' : 'corta') + ' en ' + fmtPrice(nu.e);
+      try { playSound(alCfg.sound || 'beep', alCfg.rep || 2); } catch {}
+      try { titleFlash(msg); } catch {}
+      try { if (alCfg.notif && 'Notification' in window && Notification.permission === 'granted') new Notification('Mi Terminal', { body: msg }); } catch {}
+    }
+  }
 }
 /* ---------- Swing: tendencia + retroceso + gatillo, stop por ATR y objetivo en R ---------- */
 let swCache = { key: '', res: null }, swLastSeen = null;
@@ -3589,7 +3707,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -3644,27 +3762,30 @@ function indCompute(){
     return b.close < e && (b.open >= e || (i > 0 && !isNaN(pe) && bars[i - 1].close >= pe)); };
   const crossUp = i => { const b = bars[i], e = ema[i], pe = ema[i - 1]; if (isNaN(e)) return false;
     return b.close > e && (b.open <= e || (i > 0 && !isNaN(pe) && bars[i - 1].close <= pe)); };
-  const step = (st, i, hi, lo, hiI, loI) => {
+  const liveMarks = [];   // pivotes tal como se veían en el momento (sin mirar el futuro): los usa Trades ZS
+  const step = (st, i, hi, lo, hiI, loI, dst = marks) => {
     const b = bars[i];
-    if (!st.doneH && i > hiI && crossDn(i)){ marks.push({ t: b.time, p: hi, up: false }); st.doneH = true; }
-    if (!st.doneL && i > loI && crossUp(i)){ marks.push({ t: b.time, p: lo, up: true }); st.doneL = true; }
+    if (!st.doneH && i > hiI && crossDn(i)){ dst.push({ t: b.time, p: hi, up: false, i }); st.doneH = true; }
+    if (!st.doneL && i > loI && crossUp(i)){ dst.push({ t: b.time, p: lo, up: true, i }); st.doneL = true; }
   };
-  let cur = null, st = null;
+  let cur = null, st = null, stL = null;
   for (let i = 0; i < n; i++){
     const k = key(U(i)), b = bars[i];
-    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; st = { doneH: false, doneL: false }; }
+    if (!cur || cur.k !== k){ if (cur) blocks.push(cur); cur = { k, t1: b.time, t2: b.time, hi: b.high, lo: b.low, hiI: i, loI: i, i1: i, i2: i }; st = { doneH: false, doneL: false }; stL = { doneH: false, doneL: false }; }
     else {
       cur.t2 = b.time; cur.i2 = i;
-      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; st.doneH = false; }
-      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; st.doneL = false; }
+      if (b.high > cur.hi){ cur.hi = b.high; cur.hiI = i; st.doneH = false; stL.doneH = false; }
+      if (b.low < cur.lo){ cur.lo = b.low; cur.loI = i; st.doneL = false; stL.doneL = false; }
     }
     if (!ind.repaint) step(st, i, cur.hi, cur.lo, cur.hiI, cur.loI);
+    step(stL, i, cur.hi, cur.lo, cur.hiI, cur.loI, liveMarks);
   }
   if (cur) blocks.push(cur);
   if (ind.repaint) blocks.forEach(bl => { const s2 = { doneH: false, doneL: false }; for (let i = bl.i1; i <= bl.i2; i++) step(s2, i, bl.hi, bl.lo, bl.hiI, bl.loI); });
   R.blocks = blocks.slice(-ind.zsShown);
   const firstT = R.blocks.length ? R.blocks[0].t1 : Infinity;
   R.marks = marks.filter(mk => mk.t >= firstT);
+  R.allMarks = liveMarks;
   // Zonas de ruptura: pivotes de L velas a cada lado, las 3 últimas por lado
   const L = ind.pivLen, zh = [], zl = [];
   for (let i = 0; i < n; i++){
@@ -3913,6 +4034,7 @@ $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
 $('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
+$('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
 function buildIndDlg(){
