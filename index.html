@@ -1437,7 +1437,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 01:30';
+const APP_VER = '22/12/2026 01:40';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1654,6 +1654,13 @@ async function addSym(){
   else if (bs){ if (!/(USD|EUR|USDT|USDC|BTC|GBP)$/.test(s) || s === 'BTC') s += 'USD'; s = BS + s; }   // ej.: «XRPUSD bitstamp»
   else if (!/(USDT|USDC|FDUSD|BTC|ETH|EUR|BNB)$/.test(s) || s === 'BTC' || s === 'ETH' || s === 'BNB') s += 'USDT';
   if (watch.includes(s)) { selectSym(s); $('addInput').value = ''; return; }
+  // si no es cripto y hay clave de Twelve Data, se prueba como acción (ej.: «AAPL» a secas)
+  const plain = raw.replace(/BITSTAMP/g, '').replace(/[^A-Z0-9.]/g, '');
+  if (!st && !bs && stKey('mt.tdKey') && plain && !(await provFor(s).exists(s))){
+    const a2 = ST + plain;
+    if (watch.includes(a2)){ selectSym(a2); $('addInput').value = ''; return; }
+    if (await P.stock.exists(a2)){ s = a2; watch.push(s); saveGroups(); $('addInput').value = ''; return selectSym(s); }
+  }
   if (!(await provFor(s).exists(s))) return toast('No encontré ' + dispName(s) + ' en ' + provFor(s).name + (isST(s) ? '. Escribí el símbolo de la acción de EE. UU., por ejemplo «AAPL acción».' : '. Prueba con el nombre del par, por ejemplo SOLUSDT, «XRPUSD bitstamp» o «AAPL acción».'));
   watch.push(s); saveGroups(); $('addInput').value = '';
   selectSym(s);
