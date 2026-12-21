@@ -178,6 +178,12 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #symDlg ul{list-style:none;margin:0;padding:4px;max-height:min(60vh,420px);overflow:auto}#symDlg li{padding:9px 10px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:14px}
 #symDlg li:hover,#symDlg li.on{background:var(--accent-soft)}#symDlg li small{color:var(--muted)}#symDlg li.cur{color:var(--accent);font-weight:600}
 .btns .lvCaret{padding:2px 5px;margin-left:-4px;font-size:11px;min-width:0}
+.indDD{display:inline-flex;position:relative}
+.btns .ddc{font-size:10px;opacity:.7;margin-left:-2px}
+.indMenu{display:none;position:fixed;z-index:400;flex-direction:column;align-items:stretch;gap:2px;min-width:170px;padding:6px;border-radius:10px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.indDD.open .indMenu{display:flex}
+.btns .indMenu .ghost{justify-content:flex-start;padding:6px 12px;border-radius:7px}
+.btns .indMenu .tog::before{display:block!important}
 #lvPop{position:fixed;z-index:60;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.35);width:280px;max-height:min(70vh,520px);display:flex;flex-direction:column;font-size:13px}
 #lvPop .lvH{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}#lvPop .lvH b{flex:1;white-space:nowrap}
 #lvPop .lvL{overflow:auto;padding:4px 6px}#lvPop label{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:5px;cursor:pointer}#lvPop label:hover{background:var(--accent-soft)}
@@ -525,10 +531,13 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <span class="sepv"></span>
   <button id="togPaa" class="ghost tog" title="Mostrar u ocultar los niveles anuales (PAA)">Niveles PAA</button><button id="lvPaaC" class="ghost lvCaret" title="Elegir qué niveles PAA se muestran">▾</button>
   <button id="togBtc" class="ghost tog" title="Mostrar u ocultar los niveles azules de BTC">Niveles BTC</button><button id="lvBtcC" class="ghost lvCaret" title="Elegir qué niveles azules se muestran">▾</button>
+  <span id="indDD" class="indDD"><button id="togInds" class="ghost tog" title="Squeeze, RSI, Liquidez y EMA y Pivotes" aria-haspopup="true" aria-expanded="false">Indicadores <span class="ddc">▾</span></button>
+  <div id="indMenu" class="indMenu" role="menu">
   <button id="togZs" class="ghost tog" title="Mostrar u ocultar la EMA y los techos y suelos ZS">EMA y Pivotes</button>
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
+  </div></span>
   <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
@@ -1320,7 +1329,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 00:05';
+const APP_VER = '22/12/2026 00:15';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -5467,6 +5476,18 @@ addEventListener('storage', e => {
 /* ---------- Teléfono: menú y herramientas en desplegables ---------- */
 $('tfMob').onchange = () => { state.tf = $('tfMob').value; LS.set('mt.state', state); renderTfs(); load(); };
 $('mobMenuBtn').onclick = () => document.body.classList.toggle('mobMenu');
+/* Menú "Indicadores": Squeeze, RSI, Liquidez y EMA y Pivotes en un solo botón */
+{
+  const dd = $('indDD'), menu = $('indMenu'), btn = $('togInds'), subs = ['togZs', 'togSqz', 'togRsi', 'togLiq'].map($);
+  const place = () => { const r = btn.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + 'px'; menu.style.left = Math.max(6, Math.min(r.left, innerWidth - 186)) + 'px'; };
+  const setOpen = o => { dd.classList.toggle('open', o); btn.setAttribute('aria-expanded', o); if (o) place(); };
+  const sync = () => { const on = subs.filter(b => b.getAttribute('aria-pressed') === 'true').length; btn.setAttribute('aria-pressed', on > 0); btn.firstChild.textContent = on ? 'Indicadores (' + on + ') ' : 'Indicadores '; };
+  btn.onclick = e => { e.stopPropagation(); setOpen(!dd.classList.contains('open')); };
+  document.addEventListener('pointerdown', e => { if (dd.classList.contains('open') && !e.target.closest('#indDD')) setOpen(false); });
+  addEventListener('resize', () => dd.classList.contains('open') && place());
+  document.addEventListener('scroll', () => dd.classList.contains('open') && place(), true);
+  new MutationObserver(sync).observe(menu, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] }); sync();
+}
 document.addEventListener('pointerdown', e => { if (document.body.classList.contains('mobMenu') && !e.target.closest('.btns, #mobMenuBtn, dialog')) document.body.classList.remove('mobMenu'); });
 function buildMobTools(){
   const L = $('mobToolsList'); L.innerHTML = '';
