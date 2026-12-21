@@ -1205,10 +1205,13 @@ const FH = {
     };
   }
 };
+const FX_AT = {}, FX_Q = {};
 P.stock = {
   key: 'stock', name: 'Twelve Data',
   noAutoOlder: true,   // cada pedido gasta crédito: más historial solo al llegar al borde a mano
   tk: s => dispName(s),
+  isFx: s => dispName(s).includes('/'),
+  fh(s){ const t = dispName(s); return t.includes('/') ? 'OANDA:' + t.replace('/', '_') : t; },
   async td(params){
     const k = stKey('mt.tdKey'); if (!k){ stNeedKey(); throw new Error('falta la clave de Twelve Data. '); }
     const j = await getJSON('https://api.twelvedata.com/time_series?' + params + '&timezone=UTC&order=asc&apikey=' + encodeURIComponent(k));
@@ -1235,14 +1238,17 @@ P.stock = {
       return Math.floor((u - off) / step) * step + off;
     };
     if (stKey('mt.fhKey')){
-      const un = FH.on(this.tk(sym), d => {
+      const un = FH.on(this.fh(sym), d => {
         if (!alive) return;
         const p = +d.p, t = slot(Math.floor(d.t / 1000)) + TZ;
         if (!cur || cur.time !== t){ const lb = bars.at(-1); if (lb && t < lb.time) return; cur = lb && lb.time === t ? { ...lb } : { time: t, open: p, high: p, low: p, close: p, volume: 0 }; }
         cur.high = Math.max(cur.high, p); cur.low = Math.min(cur.low, p); cur.close = p; cur.volume += +d.v || 0;
         onBar({ ...cur });
       });
-      h.close = () => { alive = false; un(); };
+      // divisas y metales: además se vuelve a pedir la última vela cada 10 minutos por si Finnhub no manda operaciones
+      let iv2 = null;
+      if (this.isFx(sym)){ const self = this; iv2 = setInterval(async () => { try { const r = await self.td('symbol=' + encodeURIComponent(self.tk(sym)) + '&interval=' + TD_INT[self.src(tf)] + '&outputsize=2'); if (alive && r.length && self.src(tf) === tf) r.forEach(b => { const lb = bars.at(-1); if (!lb || b.time >= lb.time) onBar(b); }); } catch {} }, 600000); }
+      h.close = () => { alive = false; un(); clearInterval(iv2); };
     } else {
       const self = this, iv = setInterval(async () => { try { const r = await self.td('symbol=' + encodeURIComponent(self.tk(sym)) + '&interval=' + TD_INT[self.src(tf)] + '&outputsize=2'); if (alive && r.length && self.src(tf) === tf) r.forEach(onBar); } catch {} }, 120000);
       h.close = () => { alive = false; clearInterval(iv); };
@@ -1252,16 +1258,29 @@ P.stock = {
   // precio y cambio del día (contra el cierre anterior) para la lista: Finnhub
   tickerWS(syms, onTick){
     const k = stKey('mt.fhKey'); let alive = true, i = 0;
-    const unsubs = k ? syms.map(s => FH.on(this.tk(s), d => { if (alive && last[s] && last[s].o) onTick(s, +d.p, last[s].o); })) : [];
+    const unsubs = k ? syms.map(s => FH.on(this.fh(s), d => { if (alive && last[s] && last[s].o) onTick(s, +d.p, last[s].o); })) : [];
+    // divisas y metales: Finnhub no da su cotización gratis; se piden todas juntas a Twelve Data cada hora
+    const fx = syms.filter(s => this.isFx(s)), self = this;
+    const pollFx = async () => {
+      const key = stKey('mt.tdKey'), need = fx.filter(s => !(FX_AT[s] > Date.now() - 3500e3));   // cada una, como mucho una vez por hora
+      fx.forEach(s => { if (FX_Q[s] && alive) onTick(s, FX_Q[s].c, FX_Q[s].o); });
+      if (!need.length || !key) return;
+      need.forEach(s => FX_AT[s] = Date.now());
+      try {
+        const j = await getJSON('https://api.twelvedata.com/quote?symbol=' + encodeURIComponent(need.map(s => self.tk(s)).join(',')) + '&apikey=' + encodeURIComponent(key));
+        need.forEach(s => { const q = need.length > 1 ? j[self.tk(s)] : j; if (q && q.close){ FX_Q[s] = { c: +q.close, o: +q.previous_close || +q.open }; if (alive) onTick(s, FX_Q[s].c, FX_Q[s].o); } });
+      } catch {}
+    };
+    pollFx(); const ivFx = fx.length ? setInterval(pollFx, 3600e3) : null;
     const poll = async () => {
       if (!k) return;
-      for (const s of syms){
+      for (const s of syms.filter(x => !self.isFx(x))){
         try { const j = await getJSON('https://finnhub.io/api/v1/quote?symbol=' + encodeURIComponent(this.tk(s)) + '&token=' + encodeURIComponent(k)); if (alive && j && j.c) onTick(s, +j.c, +j.pc || +j.o); } catch {}
         await new Promise(r => setTimeout(r, 1200));
       }
     };
-    poll(); const iv = setInterval(poll, Math.max(30000, syms.length * 2500));
-    return { close(){ alive = false; clearInterval(iv); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
+    poll(); const iv = setInterval(poll, Math.max(30000, syms.filter(x => !self.isFx(x)).length * 2500));
+    return { close(){ alive = false; clearInterval(iv); clearInterval(ivFx); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
   }
 };
 const provFor = s => isBS(s) ? P.bitstamp : isST(s) ? P.stock : prov;
@@ -1308,6 +1327,21 @@ if (!LS.get('mt.bsAdded', false)){
 if (!LS.get('mt.bsEth2', false)){   // ETHUSD de Bitstamp (azul) en todas las listas
   groups.forEach(g => { if (!g.syms.includes('BITSTAMP:ETHUSD')){ const i = g.syms.indexOf('BITSTAMP:BTCUSD'); g.syms.splice(i >= 0 ? i + 1 : 0, 0, 'BITSTAMP:ETHUSD'); } });
   LS.set('mt.groups', groups); LS.set('mt.bsEth2', true);
+}
+if (!LS.get('mt.stkGroups', false)){
+  const A = l => l.split(' ').map(x => 'ACC:' + x);
+  const NEW = [
+    ['Acciones', A('PEP QUBT LULU CSCO HHH UBER SCHW HURC HIMS IBM ALIZY MELI GNW BNPQY GGAL SAN KT')],
+    ['Libre', A('NWTG PSIX PLX QURE MU PAYC LITE CLS KOS PYPL KGC NEM AUGO')],
+    ['Acciones CreceTrader', A('AAOI ADP KO LLY NVDA IBC AA AAPL CRCL FAF BIDU AMZN')],
+    ['Chips', A('KLAC AMAT LRCX ASML SNPS AMD BNTX CDNS TXN AZN MSI APD TSM ARM RKLB USAR AVGO NFLX UFO CNC')],
+    ['CreceTrader', A('AOSL LW QCOM SPCX CNR CDE T CLBK S FROG UNH ABNB VRSN INTC FANG APP NBIX BAND IDXX PLTR BMY META ANET SIRI GOOGL NIO RSI ALB')],
+    ['Divisas y metales', A('EUR/USD GBP/USD USD/CHF USD/CAD USD/JPY CHF/EUR XAU/USD XAG/USD')]
+  ];
+  // las acciones que estaban mezcladas en las listas de cripto se sacan de ahí
+  groups.forEach(g => { if (g.syms.some(x => !x.startsWith('ACC:'))) g.syms = g.syms.filter(x => !x.startsWith('ACC:')); });
+  NEW.forEach(([name, syms]) => { if (!groups.some(g => g.name === name)) groups.push({ name, syms }); });
+  LS.set('mt.groups', groups); LS.set('mt.stkGroups', true);
 }
 let watch = groups[gIdx].syms;
 let wSort = LS.get('mt.sort', 'manual');
@@ -1437,7 +1471,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 01:40';
+const APP_VER = '22/12/2026 02:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1561,8 +1595,8 @@ function openTicker(){
 let hdrLast = { sym: '', p: null };
 function updateHeader(){
   const s = state.sym, L = last[s];
-  $('symName').textContent = isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + ' · Acción' : s;
-  $('symName').className = isEx(s) ? 'bs' : '';
+  $('symName').textContent = isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
+  $('symName').className = isBS(s) ? 'bs' : '';
   const p = L ? L.c : bars.at(-1)?.close;
   if (p == null) return;
   $('symPrice').textContent = fmtPriceS(s, p);
@@ -1617,7 +1651,7 @@ function renderWatch(){
     li.innerHTML = '<span class="n"></span><span class="p">—</span><span class="c"></span><button class="x" title="Quitar">×</button>';
     li.querySelector('.n').textContent = dispName(s);
     if (isBS(s)){ li.classList.add('bs'); li.title = dispName(s) + ' de Bitstamp'; }
-    if (isST(s)){ li.classList.add('bs', 'st'); li.title = 'Acción ' + dispName(s) + ' (Twelve Data)'; }
+    if (isST(s)){ li.classList.add('st'); li.title = 'Acción ' + dispName(s) + ' (Twelve Data)'; }
     li.onclick = () => selectSym(s);
     li.querySelector('.x').onclick = ev => {
       ev.stopPropagation();
