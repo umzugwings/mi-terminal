@@ -257,6 +257,11 @@ ul{list-style:none;margin:10px 0 0;padding:0}
 #watch .n{font-weight:600}
 #watch .n{font-size:12.5px}
 #watch li.bs .n{color:#4c8dff}
+#watch li.sec{display:flex;gap:6px;align-items:center;margin-top:8px;padding:5px 6px;font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);border-top:1px solid var(--line);border-radius:0}
+#watch li.sec:first-child{margin-top:0;border-top:0}
+#watch li.sec .sa{width:12px;text-align:center;font-size:12px}
+#watch li.sec .sc{margin-left:auto;font-weight:500;opacity:.7}
+#watch li.sec:hover{color:var(--text);background:none}
 #watch li.bs .n::after{content:'BSTP';font-size:8.5px;font-weight:700;margin-left:4px;padding:0 3px;border-radius:3px;background:#2962ff33;color:#4c8dff;vertical-align:1px}
 #symName.bs{color:#4c8dff}
 #watch .c{font-size:12px;min-width:56px;text-align:right}
@@ -1343,7 +1348,21 @@ if (!LS.get('mt.stkGroups', false)){
   NEW.forEach(([name, syms]) => { if (!groups.some(g => g.name === name)) groups.push({ name, syms }); });
   LS.set('mt.groups', groups); LS.set('mt.stkGroups', true);
 }
+if (!LS.get('mt.stkMerge', false)){   // Acciones, Libre, Acciones CreceTrader y Chips: una sola lista con secciones
+  const names = ['Acciones', 'Libre', 'Acciones CreceTrader', 'Chips'], parts = names.map(n => groups.find(g => g.name === n)).filter(Boolean);
+  if (parts.length > 1){
+    const cur = groups[gIdx], merged = { name: 'Acciones', syms: [] };
+    parts.forEach(g => { merged.syms.push('§' + g.name); merged.syms.push(...g.syms.filter(x => !x.startsWith('§'))); });
+    const at = groups.indexOf(parts[0]);
+    groups = groups.filter(g => !parts.includes(g)); groups.splice(at, 0, merged);
+    gIdx = parts.includes(cur) ? at : Math.max(0, groups.indexOf(cur));
+    LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx);
+  }
+  LS.set('mt.stkMerge', true);
+}
 let watch = groups[gIdx].syms;
+const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
+const watchSyms = () => watch.filter(x => !isSec(x));
 let wSort = LS.get('mt.sort', 'manual');
 const saveGroups = () => { groups[gIdx].syms = watch; LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx); };
 let state = LS.get('mt.state', { sym:'BTCUSDT', tf:'1h' });
@@ -1471,7 +1490,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:00';
+const APP_VER = '22/12/2026 02:15';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1576,7 +1595,7 @@ function openTicker(){
   if (tickWs){ tickWs.onclose = null; tickWs.close(); }
   if (bsTick){ bsTick.close(); bsTick = null; }
   if (stTick){ stTick.close(); stTick = null; }
-  const all = [...new Set([...watch, state.sym, ...alerts.filter(a => a.active).map(a => a.sym)])];
+  const all = [...new Set([...watchSyms(), state.sym, ...alerts.filter(a => a.active).map(a => a.sym)])];
   const onTick = (s, c, o) => {
     last[s] = { c, o };
     updateWatchRow(s);
@@ -1638,14 +1657,29 @@ function renderTfs(){
 function renderWatch(){
   const ul = $('watch'); ul.innerHTML = '';
   const chg = s => { const L = last[s]; return L && L.o ? (L.c - L.o) / L.o * 100 : NaN; };
-  const list = watch.slice();
-  if (wSort === 'name') list.sort((a, b) => dispName(a).localeCompare(dispName(b)));
-  else if (wSort === 'namedesc') list.sort((a, b) => dispName(b).localeCompare(dispName(a)));
-  else if (wSort === 'down' || wSort === 'up'){
-    const dir = wSort === 'down' ? 1 : -1;
-    list.sort((a, b) => { const x = chg(a), y = chg(b); if (isNaN(x)) return 1; if (isNaN(y)) return -1; return dir * (x - y); });
-  }
-  list.forEach(s => {
+  // la lista puede tener secciones («§Nombre»), como en TradingView; al ordenar, se ordena dentro de cada sección
+  const cmp = wSort === 'name' ? (a, b) => dispName(a).localeCompare(dispName(b)) : wSort === 'namedesc' ? (a, b) => dispName(b).localeCompare(dispName(a))
+    : wSort === 'down' || wSort === 'up' ? (a, b) => { const dir = wSort === 'down' ? 1 : -1, x = chg(a), y = chg(b); if (isNaN(x)) return 1; if (isNaN(y)) return -1; return dir * (x - y); } : null;
+  const parts = [{ sec: null, syms: [] }];
+  watch.forEach(x => { if (isSec(x)) parts.push({ sec: x, syms: [] }); else parts[parts.length - 1].syms.push(x); });
+  const closed = LS.get('mt.secClosed', {}), gk = groups[gIdx] ? groups[gIdx].name : '';
+  const list = [];
+  parts.forEach(pt => {
+    if (pt.sec){
+      const key = gk + '|' + pt.sec, shut = !!closed[key];
+      const li = document.createElement('li'); li.className = 'sec' + (shut ? ' shut' : '');
+      li.innerHTML = '<span class="sa">' + (shut ? '›' : '⌄') + '</span><span class="sn"></span><span class="sc"></span>';
+      li.querySelector('.sn').textContent = pt.sec.slice(1).toUpperCase(); li.querySelector('.sc').textContent = pt.syms.length;
+      li.title = shut ? 'Mostrar esta sección' : 'Ocultar esta sección';
+      li.onclick = () => { const c = LS.get('mt.secClosed', {}); if (c[key]) delete c[key]; else c[key] = true; LS.set('mt.secClosed', c); renderWatch(); };
+      ul.appendChild(li);
+      if (shut) return;
+    }
+    const arr = pt.syms.slice(); if (cmp) arr.sort(cmp); list.push(...arr);
+    arr.forEach(x => ul.appendChild(watchRow(x)));
+  });
+}
+function watchRow(s){
     const li = document.createElement('li'); li.dataset.s = s;
     if (s === state.sym) li.className = 'sel';
     li.innerHTML = '<span class="n"></span><span class="p">—</span><span class="c"></span><button class="x" title="Quitar">×</button>';
@@ -1655,13 +1689,12 @@ function renderWatch(){
     li.onclick = () => selectSym(s);
     li.querySelector('.x').onclick = ev => {
       ev.stopPropagation();
-      if (watch.length === 1) return toast('Deja al menos un activo en la lista.');
+      if (watchSyms().length === 1) return toast('Deja al menos un activo en la lista.');
       watch = watch.filter(x => x !== s); saveGroups();
-      if (state.sym === s) selectSym(watch[0]);
+      if (state.sym === s) selectSym(watchSyms()[0]);
       renderWatch(); openTicker();
     };
-    ul.appendChild(li); updateWatchRow(s);
-  });
+    setTimeout(() => updateWatchRow(s)); return li;
 }
 function updateWatchRow(s){
   const li = document.querySelector(`#watch li[data-s="${s}"]`); const L = last[s];
@@ -1701,7 +1734,7 @@ async function addSym(){
 }
 $('addBtn').onclick = addSym;
 /* buscador rápido de activos: tocando el nombre del activo arriba (sirve en cada panel de varios gráficos y en el teléfono) */
-function sdAll(){ const o = []; groups.forEach(g => g.syms.forEach(x => { if (!o.some(y => y.s === x)) o.push({ s: x, g: g.name }); })); return o; }
+function sdAll(){ const o = []; groups.forEach(g => g.syms.forEach(x => { if (!isSec(x) && !o.some(y => y.s === x)) o.push({ s: x, g: g.name }); })); return o; }
 function sdRender(){
   const q = $('sdQ').value.trim().toUpperCase().replace(/\s+/g, ''), L = $('sdList'); L.innerHTML = '';
   const qq = q.replace('BITSTAMP', '').replace(/ACCI[OÓ]N|STOCK/, '');
@@ -1724,12 +1757,12 @@ $('sdQ').onkeydown = e => { if (e.key === 'Enter'){ const li = $('sdList').query
 $('sdClose').onclick = () => $('symDlg').close();
 $('symDlg').addEventListener('click', e => { if (e.target === $('symDlg')) $('symDlg').close(); });
 function renderGroups(){
-  $('grpSel').innerHTML = groups.map((g, i) => '<option value="' + i + '">' + g.name.replace(/</g, '&lt;') + ' (' + g.syms.length + ')</option>').join('');
+  $('grpSel').innerHTML = groups.map((g, i) => '<option value="' + i + '">' + g.name.replace(/</g, '&lt;') + ' (' + g.syms.filter(x => !isSec(x)).length + ')</option>').join('');
   $('grpSel').value = String(gIdx); renderSortHead();
 }
 function useGroup(i){
   gIdx = i; watch = groups[gIdx].syms; saveGroups(); renderGroups(); renderWatch(); openTicker();
-  if (watch.length && !watch.includes(state.sym)) selectSym(watch[0]);
+  if (watchSyms().length && !watch.includes(state.sym)) selectSym(watchSyms()[0]);
 }
 $('grpSel').onchange = () => useGroup(+$('grpSel').value);
 $('grpNew').onclick = () => {
@@ -5822,7 +5855,7 @@ if (VIEW){
 }
 
 /* ---------- Inicio ---------- */
-if (!PANE && !watch.includes(state.sym)) state.sym = watch[0];
+if (!PANE && !watch.includes(state.sym) && watchSyms().length) state.sym = watchSyms()[0];
 applyTheme(); renderTfs(); renderGroups(); renderWatch(); showTab(sideTab); renderAlerts(); load(); openTicker();
 
 /* ===== Claude dentro del gráfico =====
@@ -5900,7 +5933,7 @@ async function aiRunTool(name, a){
   switch (name){
     case 'cambiar_activo': {
       const q = String(a.simbolo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const all = groups.flatMap(g => g.syms), hit = all.find(s => dispName(s) === q || s === q) || all.find(s => dispName(s).startsWith(q));
+      const all = groups.flatMap(g => g.syms).filter(x => !x.startsWith('§')), hit = all.find(s => dispName(s) === q || s === q) || all.find(s => dispName(s).startsWith(q));
       if (!hit) return 'No está en la lista de activos. Disponibles: ' + [...new Set(all.map(dispName))].slice(0, 40).join(', ');
       selectSym(hit); return 'Activo cambiado a ' + dispName(hit) + '.';
     }
