@@ -531,17 +531,20 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <span class="sepv"></span>
   <button id="togPaa" class="ghost tog" title="Mostrar u ocultar los niveles anuales (PAA)">Niveles PAA</button><button id="lvPaaC" class="ghost lvCaret" title="Elegir qué niveles PAA se muestran">▾</button>
   <button id="togBtc" class="ghost tog" title="Mostrar u ocultar los niveles azules de BTC">Niveles BTC</button><button id="lvBtcC" class="ghost lvCaret" title="Elegir qué niveles azules se muestran">▾</button>
-  <span id="indDD" class="indDD"><button id="togInds" class="ghost tog" title="Squeeze, RSI, Liquidez y EMA y Pivotes" aria-haspopup="true" aria-expanded="false">Indicadores <span class="ddc">▾</span></button>
+  <span id="indDD" class="indDD"><button id="togInds" class="ghost tog" title="Squeeze, RSI, Liquidez, EMA y Pivotes y Elliott" aria-haspopup="true" aria-expanded="false">Indicadores <span class="ddc">▾</span></button>
   <div id="indMenu" class="indMenu" role="menu">
   <button id="togZs" class="ghost tog" title="Mostrar u ocultar la EMA y los techos y suelos ZS">EMA y Pivotes</button>
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
-  </div></span>
-  <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
+  </div></span>
+  <span id="trDD" class="indDD"><button id="togTrDD" class="ghost tog" title="Trades míos, Trades ZS y Swing" aria-haspopup="true" aria-expanded="false">Trades <span class="ddc">▾</span></button>
+  <div id="trMenu" class="indMenu" role="menu">
+  <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades míos</button>
+  <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
-  <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades</button>
+  </div></span>
   <span class="sepv"></span>
   <button id="replayBtn" class="ghost tog" title="Modo repetición: volver a una vela del pasado y avanzar vela a vela">Repetición</button>
   <button id="logBtn" class="ghost tog" title="Cambiar entre escala normal y logarítmica">Log</button>
@@ -1329,7 +1332,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 00:15';
+const APP_VER = '22/12/2026 00:25';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -5476,14 +5479,14 @@ addEventListener('storage', e => {
 /* ---------- Teléfono: menú y herramientas en desplegables ---------- */
 $('tfMob').onchange = () => { state.tf = $('tfMob').value; LS.set('mt.state', state); renderTfs(); load(); };
 $('mobMenuBtn').onclick = () => document.body.classList.toggle('mobMenu');
-/* Menú "Indicadores": Squeeze, RSI, Liquidez y EMA y Pivotes en un solo botón */
-{
-  const dd = $('indDD'), menu = $('indMenu'), btn = $('togInds'), subs = ['togZs', 'togSqz', 'togRsi', 'togLiq'].map($);
+/* Menús desplegables "Indicadores" y "Trades" */
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togLiq', 'togEw']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+  const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => { const r = btn.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + 'px'; menu.style.left = Math.max(6, Math.min(r.left, innerWidth - 186)) + 'px'; };
   const setOpen = o => { dd.classList.toggle('open', o); btn.setAttribute('aria-expanded', o); if (o) place(); };
-  const sync = () => { const on = subs.filter(b => b.getAttribute('aria-pressed') === 'true').length; btn.setAttribute('aria-pressed', on > 0); btn.firstChild.textContent = on ? 'Indicadores (' + on + ') ' : 'Indicadores '; };
-  btn.onclick = e => { e.stopPropagation(); setOpen(!dd.classList.contains('open')); };
-  document.addEventListener('pointerdown', e => { if (dd.classList.contains('open') && !e.target.closest('#indDD')) setOpen(false); });
+  const sync = () => { const on = subs.filter(b => b.getAttribute('aria-pressed') === 'true').length; btn.setAttribute('aria-pressed', on > 0); btn.firstChild.textContent = on ? label + ' (' + on + ') ' : label + ' '; };
+  btn.onclick = e => { e.stopPropagation(); document.querySelectorAll('.indDD.open').forEach(x => x !== dd && x.classList.remove('open')); setOpen(!dd.classList.contains('open')); };
+  document.addEventListener('pointerdown', e => { if (dd.classList.contains('open') && !e.target.closest('#' + ddId)) setOpen(false); });
   addEventListener('resize', () => dd.classList.contains('open') && place());
   document.addEventListener('scroll', () => dd.classList.contains('open') && place(), true);
   new MutationObserver(sync).observe(menu, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] }); sync();
@@ -5849,7 +5852,7 @@ function aiOpenSettings(){
 }
 function aiInit(){
   const btn = document.createElement('button'); btn.id = 'togAi'; btn.className = 'ghost tog'; btn.title = 'Hablar con el asistente (Claude o Gemini) sobre el gráfico'; btn.textContent = 'IA';
-  $('togEw').after(btn);
+  $('trDD').after(btn);
   const p = document.createElement('div'); p.id = 'aiPanel'; p.hidden = true;
   p.innerHTML = '<div class="aiHead"><b id="aiTitle">Claude</b><span class="aiSp"></span><button id="aiNew" class="ghost" title="Empezar una conversación nueva">Nueva</button><button id="aiGear" class="ghost" title="Clave y modelo">⚙</button><button id="aiClose" class="ghost" title="Cerrar">✕</button></div>' +
     '<div id="aiSet" hidden><label>Asistente<select id="aiProvSel"><option value="gemini">Gemini (Google, gratis con límites)</option><option value="claude">Claude (Anthropic, pago por uso)</option></select></label>' +
