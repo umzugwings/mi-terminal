@@ -1263,7 +1263,8 @@ P.stock = {
   // precio y cambio del día (contra el cierre anterior) para la lista: Finnhub
   tickerWS(syms, onTick){
     const k = stKey('mt.fhKey'); let alive = true, i = 0;
-    const unsubs = k ? syms.map(s => FH.on(this.fh(s), d => { if (alive && last[s] && last[s].o) onTick(s, +d.p, last[s].o); })) : [];
+    // en vivo por WebSocket solo el activo abierto (el plan gratis de Finnhub permite 50 símbolos); la lista se consulta cada tanto
+    const unsubs = k && syms.includes(state.sym) && isST(state.sym) ? [FH.on(this.fh(state.sym), d => { if (alive && last[state.sym] && last[state.sym].o) onTick(state.sym, +d.p, last[state.sym].o); })] : [];
     // divisas y metales: Finnhub no da su cotización gratis; se piden todas juntas a Twelve Data cada hora
     const fx = syms.filter(s => this.isFx(s)), self = this;
     const pollFx = async () => {
@@ -1370,6 +1371,18 @@ if (!LS.get('mt.stkMerge2', false)){   // CreceTrader también va dentro de «Ac
     LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx);
   }
   LS.set('mt.stkMerge2', true);
+}
+if (!LS.get('mt.allInOne', false)){   // todo en una sola lista, separado en secciones (cripto, acciones, divisas)
+  const sec = g => g.name === 'Top 30' ? 'Cripto' : g.name;
+  const all = { name: 'Mis activos', syms: [] }, seen = new Set();
+  const order = groups.slice().sort((x, y) => (x.name === 'Divisas y metales') - (y.name === 'Divisas y metales'));
+  order.forEach(g => {
+    const items = g.syms.filter(x => !seen.has(x)); if (!items.some(x => !x.startsWith('§'))) return;
+    if (!items[0].startsWith('§')) all.syms.push('§' + sec(g));
+    items.forEach(x => { if (x.startsWith('§')) all.syms.push(x); else { seen.add(x); all.syms.push(x); } });
+  });
+  groups = [all]; gIdx = 0;
+  LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx); LS.set('mt.allInOne', true);
 }
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
@@ -1501,7 +1514,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:25';
+const APP_VER = '22/12/2026 02:35';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
