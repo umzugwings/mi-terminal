@@ -1,0 +1,31 @@
+name: Miedo y codicia CMC
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fng:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pedir el indice a CoinMarketCap
+        env:
+          CMC_KEY: ${{ secrets.CMC_KEY }}
+        run: |
+          if [ -z "$CMC_KEY" ]; then echo "Falta el secreto CMC_KEY"; exit 0; fi
+          curl -sf -H "X-CMC_PRO_API_KEY: $CMC_KEY" -H "Accept: application/json" https://pro-api.coinmarketcap.com/v3/fear-and-greed/latest -o r.json
+          jq -c '{v: .data.value, c: .data.value_classification, t: .data.update_time, at: (now|todate)}' r.json > fng.json
+          cat fng.json
+      - name: Guardar en la rama data
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f fng.json ]; then exit 0; fi
+          mkdir out && cp fng.json out/ && cd out
+          git init -q -b data
+          git config user.name "fng-bot"
+          git config user.email "fng-bot@users.noreply.github.com"
+          git add fng.json
+          git commit -qm "fng $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" data
