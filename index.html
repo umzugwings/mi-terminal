@@ -504,6 +504,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
+  <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades</button>
   <span class="sepv"></span>
@@ -1293,7 +1294,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '19/12/2026 20:20';
+const APP_VER = '21/12/2026 18:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2172,6 +2173,7 @@ function drawOverlay(){
   ctx.beginPath(); ctx.rect(0, 0, pw, mainH); ctx.clip();
   if (ctype === 'volc') drawVolCandles(pw);
   drawInd(pw);
+  try { ewDraw(pw); } catch (e){}
   try { swDraw(pw); } catch (e){}
   try { ztDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
@@ -3269,6 +3271,16 @@ const IND_SCHEMA = [
     ['ztStats', 'bool', true, 'Mostrar el resumen de resultados'], ['ztAlert', 'bool', true, 'Avisar con sonido cuando aparece una orden nueva o se llena'],
     ['ztColL', 'color', '#26a69a', 'Color objetivo'], ['ztColS', 'color', '#ef5350', 'Color stop']
   ]},
+  { sec: 'Elliott (conteo automático)', f: [
+    ['showEw', 'bool', false, 'Mostrar el conteo de Elliott'],
+    ['ewMajor', 'num', 6, 'Grado mayor: tamaño mínimo de una onda (veces el ATR de 14 velas)', 1, 30, 0.5],
+    ['ewMinor', 'num', 2.5, 'Grado menor: tamaño mínimo de una onda (veces el ATR de 14 velas)', 0.5, 15, 0.5],
+    ['ewShowMinor', 'bool', true, 'Mostrar también el grado menor (1-2-3-4-5 y a-b-c)'],
+    ['ewProj', 'bool', true, 'Dibujar objetivos, invalidación y confirmación de la onda en curso'],
+    ['ewProjMajorOnly', 'bool', true, 'Objetivos solo del grado mayor'],
+    ['ewBox', 'bool', true, 'Mostrar el resumen del conteo arriba a la derecha'],
+    ['ewColM', 'color', '#ffb300', 'Color grado mayor'], ['ewColm', 'color', '#4fc3f7', 'Color grado menor']
+  ]},
   { sec: 'Swing: general', f: [
     ['showSwing', 'bool', false, 'Mostrar señales Swing'], ['swOn15', 'bool', true, 'Usar en 15M'], ['swOn1', 'bool', true, 'Usar en 1H'], ['swOn4', 'bool', true, 'Usar en 4H'], ['swOnD', 'bool', true, 'Usar en diario'],
     ['swLast2', 'int', 15, 'Trades que se dibujan: los últimos N (0 = todos)', 0, 500], ['swStats', 'bool', true, 'Mostrar el resumen de resultados'],
@@ -3557,6 +3569,247 @@ function ztDraw(pw){
   }
 }
 /* ---------- Swing: tendencia + retroceso + gatillo, stop por ATR y objetivo en R ---------- */
+// ===== Elliott: conteo automático en dos grados =====
+// 1) ZigZag por ATR: un giro se confirma cuando el precio vuelve N veces el ATR(14) desde el extremo.
+//    El último extremo todavía sin confirmar se usa como punto provisorio (onda en curso).
+// 2) Sobre esos giros busca el conteo que explica más ondas recientes respetando las reglas de Elliott:
+//    - la onda 2 no pasa el origen de la onda 1;
+//    - la onda 3 nunca es la más corta de 1, 3 y 5;
+//    - la onda 4 no entra en el terreno de la onda 1;
+//    - la onda 3 pasa el final de la 1 y la 5 pasa el final de la 3;
+//    - en la corrección A-B-C, la B no supera el final de la onda 5.
+//    Entre los conteos válidos prefiere el que mejor cumple las proporciones de Fibonacci habituales.
+// 3) Para la onda en curso dibuja objetivos, dónde se invalida y qué lo confirma.
+let ewCache = { key: '', res: null };
+function ewAtr(len){
+  const n = bars.length, out = new Array(n); let a = NaN;
+  for (let i = 0; i < n; i++){
+    const b = bars[i], pc = i ? bars[i - 1].close : b.close;
+    const tr = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc));
+    a = i < len ? (isNaN(a) ? tr : (a * i + tr) / (i + 1)) : (a * (len - 1) + tr) / len;
+    out[i] = a;
+  }
+  return out;
+}
+function ewZigzag(atr, mult){
+  const n = bars.length, P = [];
+  let dir = 0, hiI = 0, loI = 0;
+  for (let i = 1; i < n; i++){
+    const b = bars[i];
+    if (dir === 0){
+      if (b.high >= bars[hiI].high) hiI = i;
+      if (b.low <= bars[loI].low) loI = i;
+      if (hiI < i && bars[hiI].high - b.low >= mult * atr[hiI]){ P.push({ i: hiI, p: bars[hiI].high, hi: true }); dir = -1; loI = i; }
+      else if (loI < i && b.high - bars[loI].low >= mult * atr[loI]){ P.push({ i: loI, p: bars[loI].low, hi: false }); dir = 1; hiI = i; }
+    } else if (dir === 1){   // último giro: suelo; buscando techo
+      if (b.high >= bars[hiI].high) hiI = i;
+      else if (bars[hiI].high - b.low >= mult * atr[hiI]){ P.push({ i: hiI, p: bars[hiI].high, hi: true }); dir = -1; loI = i; }
+    } else {                 // último giro: techo; buscando suelo
+      if (b.low <= bars[loI].low) loI = i;
+      else if (b.high - bars[loI].low >= mult * atr[loI]){ P.push({ i: loI, p: bars[loI].low, hi: false }); dir = 1; hiI = i; }
+    }
+  }
+  // punto provisorio: el extremo desde el último giro confirmado (la onda que está en curso)
+  const L = P[P.length - 1];
+  if (L && dir === 1 && hiI > L.i) P.push({ i: hiI, p: bars[hiI].high, hi: true, prov: true });
+  if (L && dir === -1 && loI > L.i) P.push({ i: loI, p: bars[loI].low, hi: false, prov: true });
+  return P;
+}
+// ¿Los puntos a[0..k] forman un impulso (o su comienzo) válido? d = +1 alcista, -1 bajista
+function ewImpulseOk(a, d){
+  const v = x => d * x.p, k = a.length - 1;
+  if (k >= 1 && !(v(a[1]) > v(a[0]))) return false;
+  if (k >= 2 && !(v(a[2]) > v(a[0]))) return false;                // onda 2 no pasa el origen
+  if (k >= 3 && !(v(a[3]) > v(a[1]))) return false;                // onda 3 pasa el final de la 1
+  if (k >= 4 && !(v(a[4]) > v(a[1]))) return false;                // onda 4 no entra en la 1
+  if (k >= 5){
+    if (!(v(a[5]) > v(a[3]))) return false;                         // onda 5 pasa el final de la 3
+    const w1 = v(a[1]) - v(a[0]), w3 = v(a[3]) - v(a[2]), w5 = v(a[5]) - v(a[4]);
+    if (w3 < w1 && w3 < w5) return false;                           // la 3 no es la más corta
+  }
+  if (k === 4){ const w1 = v(a[1]) - v(a[0]), w3 = v(a[3]) - v(a[2]); if (w3 < w1 * 0.618) return false; }   // una 3 más corta que 0,618 de la 1 casi nunca termina bien
+  return true;
+}
+function ewScore(a, d){   // cuanto más bajo, mejor encaja con las proporciones de Fibonacci
+  const v = x => d * x.p, k = a.length - 1; let s = 0;
+  const w1 = k >= 1 ? v(a[1]) - v(a[0]) : 0;
+  if (k >= 2){ const r = (v(a[1]) - v(a[2])) / w1; s += Math.min(Math.abs(r - 0.5), Math.abs(r - 0.618)) * (r > 0.886 ? 3 : 1); }
+  if (k >= 3){ const r = (v(a[3]) - v(a[2])) / w1; s += Math.min(Math.abs(r - 1.618), Math.abs(r - 2.618) + 0.2, Math.abs(r - 1) + 0.3) * 0.6; }
+  if (k >= 4){ const w3 = v(a[3]) - v(a[2]), r = (v(a[3]) - v(a[4])) / w3; s += Math.min(Math.abs(r - 0.382), Math.abs(r - 0.236) + 0.1, Math.abs(r - 0.5) + 0.05); }
+  if (k >= 5){ const r = (v(a[5]) - v(a[4])) / w1, r2 = (v(a[5]) - v(a[4])) / (v(a[3]) - v(a[0])); s += Math.min(Math.abs(r - 1), Math.abs(r2 - 0.618), Math.abs(r - 0.618) + 0.1) * 0.8; }
+  return s / Math.max(1, k);
+}
+// Busca el conteo que termina en el último punto: impulso (parcial o completo) + corrección A-B-C opcional
+function ewFind(P){
+  const n = P.length; let best = null;
+  for (let s = Math.max(0, n - 10); s <= n - 2; s++){
+    const d = P[s].hi ? -1 : 1;    // el impulso arranca en un suelo (alcista) o en un techo (bajista)
+    const rest = n - s;            // puntos que tendría que explicar
+    for (let imp = Math.min(6, rest); imp >= 3; imp--){
+      const a = P.slice(s, s + imp), corr = P.slice(s + imp);
+      if (corr.length > 3) continue;
+      if (corr.length && imp < 6) continue;   // la corrección A-B-C solo va después de un impulso completo
+      if (!ewImpulseOk(a, d)) continue;
+      if (corr.length){
+        const v = x => d * x.p;
+        if (corr.length >= 2 && !(v(corr[1]) < v(a[5]))) continue;            // B no supera el final de la 5
+        if (corr.length >= 1 && !(v(corr[0]) > v(a[0]))) continue;            // la A no borra todo el impulso
+        if (corr.length >= 3 && !(v(corr[2]) < v(corr[1]))) continue;
+      }
+      const cover = rest, sc = ewScore(a, d) + (corr.length >= 3 ? 0.05 : 0);
+      const rank = cover * 10 + (imp === 6 ? 3 : imp) - sc * 4;
+      if (!best || rank > best.rank) best = { rank, s, d, imp: a, corr, score: sc };
+    }
+  }
+  return best;
+}
+// Objetivos, invalidación y confirmación de la onda que está en curso
+function ewPlan(C){
+  if (!C) return null;
+  const a = C.imp, d = C.d, c = C.corr, k = a.length - 1, f = p => fmtPrice(p);
+  const w1 = (a[1].p - a[0].p), lines = [], lv = [];
+  const L = (p, txt, kind) => lv.push({ p, txt, kind });
+  let msg = '', inv = null, conf = null;
+  const up = d > 0, dirTxt = up ? 'alcista' : 'bajista';
+  if (!c.length){
+    if (k === 1){
+      msg = 'Impulso ' + dirTxt + ': onda 1 hecha, ahora la 2.';
+      L(a[1].p - 0.5 * w1, 'Onda 2: 50 % de la 1', 'obj'); L(a[1].p - 0.618 * w1, 'Onda 2: 61,8 % de la 1', 'obj');
+      inv = a[0].p; conf = a[1].p;
+    } else if (k === 2){
+      msg = 'Impulso ' + dirTxt + ': ondas 1 y 2 hechas, ahora la 3.';
+      L(a[2].p + 1.618 * w1, 'Onda 3: 1,618 de la 1', 'obj'); L(a[2].p + 2.618 * w1, 'Onda 3: 2,618 de la 1', 'obj');
+      inv = a[0].p; conf = a[1].p;
+    } else if (k === 3){
+      const w3 = a[3].p - a[2].p;
+      msg = 'Impulso ' + dirTxt + ': ondas 1, 2 y 3 hechas, ahora la 4.';
+      L(a[3].p - 0.382 * w3, 'Onda 4: 38,2 % de la 3', 'obj'); L(a[3].p - 0.5 * w3, 'Onda 4: 50 % de la 3', 'obj');
+      inv = a[1].p; conf = null;
+    } else if (k === 4){
+      msg = 'Impulso ' + dirTxt + ': ondas 1 a 4 hechas, ahora la 5.';
+      L(a[4].p + w1, 'Onda 5 = onda 1', 'obj'); L(a[4].p + 0.618 * (a[3].p - a[0].p), 'Onda 5: 0,618 de 0→3', 'obj');
+      inv = a[1].p; conf = a[3].p;
+    } else {
+      const all = a[5].p - a[0].p;
+      msg = 'Impulso ' + dirTxt + ' de 5 ondas completo (o terminando). Se espera corrección A-B-C.';
+      L(a[5].p - 0.382 * all, 'Corrección: 38,2 %', 'obj'); L(a[5].p - 0.5 * all, 'Corrección: 50 %', 'obj'); L(a[5].p - 0.618 * all, 'Corrección: 61,8 %', 'obj');
+      inv = null; conf = a[4].p;
+    }
+  } else {
+    const A = c[0], wA = A.p - a[5].p;
+    if (c.length === 1){
+      msg = 'Corrección A-B-C después del impulso ' + dirTxt + ': onda A hecha, ahora la B.';
+      L(A.p - 0.5 * wA, 'Onda B: 50 % de la A', 'obj'); L(A.p - 0.618 * wA, 'Onda B: 61,8 % de la A', 'obj');
+      inv = a[5].p; conf = null;
+    } else if (c.length === 2){
+      msg = 'Corrección A-B-C: ondas A y B hechas, ahora la C.';
+      L(c[1].p + wA, 'Onda C = onda A', 'obj'); L(c[1].p + 1.618 * wA, 'Onda C: 1,618 de la A', 'obj');
+      inv = a[5].p; conf = A.p;
+    } else {
+      msg = 'Corrección A-B-C completa (o terminando). Puede empezar un impulso nuevo ' + dirTxt + '.';
+      inv = null; conf = c[1].p;
+    }
+  }
+  if (inv != null) L(inv, 'Invalida', 'inv');
+  if (conf != null) L(conf, 'Confirma si rompe', 'conf');
+  return { msg, lv, inv, conf };
+}
+// Si el último punto todavía no está confirmado, la onda que termina ahí sigue en curso:
+// se muestran los objetivos de esa onda (el plan del conteo sin ese último punto).
+function ewPlanNow(C){
+  if (!C) return null;
+  const pts = C.imp.concat(C.corr), last = pts[pts.length - 1];
+  if (!last.prov) return ewPlan(C);
+  const C2 = C.corr.length ? { imp: C.imp, d: C.d, corr: C.corr.slice(0, -1) } : { imp: C.imp.slice(0, -1), d: C.d, corr: [] };
+  if (C2.imp.length < 2) return ewPlan(C);
+  const P = ewPlan(C2); if (!P) return null;
+  const lbl = C.corr.length ? 'ABC'[C.corr.length - 1] : String(C.imp.length - 1);
+  P.msg = 'Onda ' + lbl + ' en curso (falta confirmar su final). ' + P.msg.replace(/,? ahora la \w+\.| Se espera corrección A-B-C\.| \(o terminando\)/g, '').trim();
+  // lo que ya se cumplió no se muestra como pendiente
+  const close = bars[bars.length - 1].close, ref = pts[pts.length - 2].p;
+  if (P.conf != null && (close - P.conf) * (P.conf - ref) > 0){ P.lv = P.lv.filter(l => l.kind !== 'conf'); P.conf = null; }
+  return P;
+}
+function ewCalc(){
+  if (!bars.length || bars.length < 60) return null;
+  const last = bars[bars.length - 1];
+  const key = [state.sym, state.tf, bars.length, bars[0].time, last.time, last.high, last.low, ind.ewMajor, ind.ewMinor].join('|');
+  if (ewCache.key === key) return ewCache.res;
+  const atr = ewAtr(14);
+  const deg = [ind.ewMajor, ind.ewMinor].map((m, k) => {
+    const P = ewZigzag(atr, m), C = ewFind(P);
+    return { P, C, plan: ewPlanNow(C), major: k === 0 };
+  });
+  const res = { deg };
+  ewCache = { key, res };
+  return res;
+}
+function ewDraw(pw){
+  if (!ind.on || !ind.showEw || !bars.length) return;
+  const R = ewCalc(); if (!R) return;
+  const Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
+  const n = bars.length, xEnd = X(n - 1);
+  ctx.save();
+  const MAJ = ['①', '②', '③', '④', '⑤'], MAJC = ['Ⓐ', 'Ⓑ', 'Ⓒ'], MIN = ['1', '2', '3', '4', '5'], MINC = ['a', 'b', 'c'];
+  const label = (pt, txt, col, big) => {
+    const x = X(pt.i), y = Y(pt.p); if (x == null || y == null || x < -20 || x > pw + 20) return;
+    ctx.font = (big ? '700 15px' : '700 12px') + ' "Instrument Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = pt.hi ? 'bottom' : 'top';
+    const yy = pt.hi ? y - (big ? 18 : 6) : y + (big ? 18 : 6);
+    ctx.lineWidth = 3; ctx.strokeStyle = css('--bg') || '#000'; ctx.strokeText(txt + (pt.prov ? '?' : ''), x, yy);
+    ctx.fillStyle = col; ctx.globalAlpha = pt.prov ? 0.75 : 1; ctx.fillText(txt + (pt.prov ? '?' : ''), x, yy); ctx.globalAlpha = 1;
+  };
+  const path = (pts, col, w, dash) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.beginPath(); let on = false;
+    for (const pt of pts){ const x = X(pt.i), y = Y(pt.p); if (x == null || y == null) { on = false; continue; } if (on) ctx.lineTo(x, y); else { ctx.moveTo(x, y); on = true; } }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  // primero el grado menor (debajo), después el mayor
+  for (const D of R.deg.slice().reverse()){
+    if (!D.major && !ind.ewShowMinor) continue;
+    const C = D.C, col = D.major ? ind.ewColM : ind.ewColm; if (!C) continue;
+    const pts = C.imp.concat(C.corr);
+    path(pts, col, D.major ? 2 : 1.2, D.major ? [] : [4, 3]);
+    C.imp.forEach((pt, k) => { if (k) label(pt, (D.major ? MAJ : MIN)[k - 1], col, D.major); });
+    C.corr.forEach((pt, k) => label(pt, (D.major ? MAJC : MINC)[k], col, D.major));
+    // niveles de la onda en curso
+    if (ind.ewProj && D.plan && (D.major || !ind.ewProjMajorOnly)){
+      const last = pts[pts.length - 1], x1 = Math.max(0, X(last.i) ?? 0), x2 = Math.min(pw, (xEnd ?? pw) + 120);
+      ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      for (const l of D.plan.lv){
+        const y = Y(l.p); if (y == null) continue;
+        const c = l.kind === 'inv' ? '#ef5350' : l.kind === 'conf' ? '#26a69a' : col;
+        ctx.strokeStyle = c; ctx.globalAlpha = D.major ? 0.9 : 0.6; ctx.lineWidth = 1; ctx.setLineDash(l.kind === 'obj' ? [6, 4] : [2, 3]);
+        ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+        const t = (D.major ? '' : 'menor · ') + l.txt + ' ' + fmtPrice(l.p), tw = ctx.measureText(t).width + 8, xx = Math.min(x2 - tw, pw - tw - 2);
+        ctx.fillStyle = c; ctx.globalAlpha = D.major ? 1 : 0.8; ctx.fillRect(xx, y - 8, tw, 16); ctx.fillStyle = '#fff'; ctx.fillText(t, xx + 4, y); ctx.globalAlpha = 1;
+      }
+    }
+  }
+  // resumen arriba a la derecha
+  if (ind.ewBox){
+    const lines = [];
+    R.deg.forEach(D => {
+      if (!D.major && !ind.ewShowMinor) return;
+      const name = D.major ? 'Elliott grado mayor' : 'Elliott grado menor', col = D.major ? ind.ewColM : ind.ewColm;
+      if (!D.plan){ lines.push([name + ': sin un conteo claro todavía.', css('--muted')]); return; }
+      lines.push([name + ': ' + D.plan.msg, col]);
+      const parts = [];
+      if (D.plan.inv != null) parts.push('se invalida si pasa ' + fmtPrice(D.plan.inv));
+      if (D.plan.conf != null) parts.push('se confirma si rompe ' + fmtPrice(D.plan.conf));
+      if (parts.length) lines.push(['   ' + parts.join(' · '), css('--muted')]);
+    });
+    if (lines.length){
+      ctx.font = '600 11.5px "Instrument Sans", system-ui, sans-serif';
+      const w = Math.min(pw - 16, Math.max(...lines.map(l => ctx.measureText(l[0]).width)) + 16), h = lines.length * 16 + 8, x = pw - w - 8, y = 8;
+      ctx.fillStyle = css('--surface') + 'e6'; ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 6) : ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+      lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
+    }
+  }
+  ctx.restore();
+}
+
 let swCache = { key: '', res: null }, swLastSeen = null;
 const SW_TF = { '15m': ['sw15', 'swOn15', '15M'], '1h': ['sw1', 'swOn1', '1H'], '4h': ['sw4', 'swOn4', '4H'], '1d': ['swD', 'swOnD', 'diario'] };
 function swPrefix(){ const t = SW_TF[state.tf]; return t && ind[t[1]] ? t[0] : null; }
@@ -3739,7 +3992,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -4086,6 +4339,7 @@ $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
 $('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
+$('togEw').onclick = () => indToggle(() => ind.showEw = !ind.showEw);
 $('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
