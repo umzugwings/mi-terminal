@@ -1320,7 +1320,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 23:45';
+const APP_VER = '22/12/2026 00:05';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3823,6 +3823,9 @@ function ewTriangleFig(pts){
   if (c < a * 1.02 && e < c * 1.02 && d < b * 1.02) sub = b > a ? 'corrido' : 'contractivo';
   // los triángulos expansivos no se usan en el conteo automático (pedido de Manuel)
   if (!sub) return null;
+  // en un triángulo contractivo cada onda termina por dentro del final de la onda anterior en su misma dirección:
+  // c no pasa el final de a, d no pasa el final de b y e no pasa el final de c (las líneas a-c y b-d se cierran)
+  for (let k = 3; k <= 5; k++) if (Math.sign(v[k] - v[k - 1]) * (v[k] - v[k - 2]) > 0.01 * a) return null;
   if (Math.abs(v[5] - v[0]) > (sub === 'expansivo' ? e : a)) return null;               // un triángulo va de costado
   if (sub === 'contractivo' && (Math.abs(v[1] - v[3]) < 0.1 * a || Math.abs(v[2] - v[4]) < 0.1 * a)) sub = 'de barrera';
   const q = 0.7 - Math.min(0.5, (ewNear(b / a, [0.618, 0.786]) + ewNear(c / b, [0.618, 0.786]) + ewNear(d / c, [0.618, 0.786])) / 3);
@@ -3977,6 +3980,8 @@ function ewCands(P){
     let sub = null;
     if (L[2] < L[0] * 1.02 && (legs < 4 || L[3] < L[1] * 1.02) && (legs < 5 || L[4] < L[2] * 1.02)) sub = 'contractivo';
     if (!sub) continue;
+    let inside = true; for (let k = 3; k <= legs; k++) if (Math.sign(v[k] - v[k - 1]) * (v[k] - v[k - 2]) > 0.01 * L[0]) inside = false;
+    if (!inside) continue;                                                     // c, d y e terminan por dentro de a, b y c
     if (Math.abs(v[legs] - v[0]) > L[0] * 1.1) continue;
     const d0 = Math.sign(pts[1].p - pts[0].p), thrust = -d0, A = L[0];   // el empuje sale para el lado contrario a la onda a
     const lab = 'ABCDE'.slice(0, legs).split(''), lv = [], Lv = (p, txt, kind) => lv.push({ p, txt, kind });
@@ -4130,6 +4135,8 @@ function ewCheck(pts, tx){
     const o = k - 1, Lg = []; for (let m = 0; m + o + 1 < P.length && m < 5; m++) Lg.push(Math.abs(P[o + m + 1] - P[o + m]));
     const con = (Lg[2] == null || Lg[2] < Lg[0]) && (Lg[3] == null || Lg[3] < Lg[1]) && (Lg[4] == null || Lg[4] < Lg[2]);
     const exp = (Lg[2] == null || Lg[2] > Lg[0]) && (Lg[3] == null || Lg[3] > Lg[1]) && (Lg[4] == null || Lg[4] > Lg[2]);
+    const nm = ['a', 'b', 'c', 'd', 'e'];
+    if (con) for (let m = o + 3; m < P.length && m <= o + 5; m++) if (Math.sign(P[m] - P[m - 1]) * (P[m] - P[m - 2]) > 0) msg.push('en un triángulo contractivo la onda ' + nm[m - o - 1] + ' no puede pasar el final de la ' + nm[m - o - 3]);
     if (Lg.length >= 4 && !con && !exp) msg.push('en un triángulo las ondas tienen que irse achicando (contractivo) o agrandando (expansivo)');
   } else {
     k = find(['A', 'B', 'C']);
