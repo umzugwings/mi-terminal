@@ -1338,7 +1338,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 00:45';
+const APP_VER = '22/12/2026 00:55';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2289,26 +2289,41 @@ function fngDraw(){
     arcs += `<path d="M${cx + r * Math.cos(a0)} ${cy - r * Math.sin(a0)} A${r} ${r} 0 0 1 ${cx + r * Math.cos(a1)} ${cy - r * Math.sin(a1)}" stroke="${stops[i]}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
   }
   const a = Math.PI * (1 - v / 100), dx = cx + r * Math.cos(a), dy = cy - r * Math.sin(a);
-  el.innerHTML = `<svg viewBox="0 0 76 42">${arcs}<circle cx="${dx}" cy="${dy}" r="4" fill="#fff" stroke="#131722" stroke-width="1.5"/><text class="fv" x="38" y="38" text-anchor="middle">${v}</text></svg><div class="fl">${FNG_ES(v)}</div>`;
+  el.innerHTML = `<svg viewBox="0 0 76 42">${arcs}<circle cx="${dx}" cy="${dy}" r="4" fill="#fff" stroke="#131722" stroke-width="1.5"/><text class="fv" x="38" y="38" text-anchor="middle">${v}</text></svg><div class="fl">${fngData.cls || FNG_ES(v)}</div>`;
+  el.title = 'Índice de miedo y codicia cripto (' + (fngData.src || 'alternative.me') + '). Tocá para ver la página de CoinMarketCap.';
   el.classList.toggle('light', document.body.classList.contains('light') || /^#(d|e|f)/i.test(String(typeof chartBg !== 'undefined' ? chartBg : '')));
 }
+// Primero el índice de CoinMarketCap (lo deja cada 15 min la tarea automática de GitHub en la rama "data");
+// si no está o tiene más de 2 horas, el de alternative.me (que cambia una vez por día).
+const FNG_CLS = { 'Extreme fear': 'Miedo extremo', 'Fear': 'Miedo', 'Neutral': 'Neutral', 'Greed': 'Codicia', 'Extreme greed': 'Codicia extrema' };
 async function fngLoad(){
+  try {
+    const r = await fetch('https://raw.githubusercontent.com/umzugwings/mi-terminal/data/fng.json?t=' + Math.floor(Date.now() / 300e3), { cache: 'no-store' });
+    if (r.ok){
+      const d = await r.json(), age = Date.now() - Date.parse(d.at || d.t || 0);
+      if (d.v != null && age < 2 * 3600e3){
+        const c = Object.keys(FNG_CLS).find(k => k.toLowerCase() === String(d.c || '').toLowerCase());
+        fngData = { v: Math.round(+d.v), cls: c ? FNG_CLS[c] : null, src: 'CoinMarketCap' }; fngAt = Date.now();
+        try { localStorage.setItem('mt.fngCache', JSON.stringify(fngData)); } catch {} fngDraw(); return;
+      }
+    }
+  } catch {}
   try {
     const r = await fetch('https://api.alternative.me/fng/?limit=1', { cache: 'no-store' });
     const j = await r.json(); const d = j.data && j.data[0];
-    if (d){ fngData = { v: +d.value }; fngAt = Date.now(); try { localStorage.setItem('mt.fngCache', JSON.stringify(fngData)); } catch {} fngDraw(); }
+    if (d){ fngData = { v: +d.value, src: 'alternative.me' }; fngAt = Date.now(); try { localStorage.setItem('mt.fngCache', JSON.stringify(fngData)); } catch {} fngDraw(); }
   } catch {}
 }
 function fngShow(){
   const el = $('fng'); if (!el) return;
   const on = !!(ind.showFng ?? true) && !(typeof PANE !== 'undefined' && PANE > 1);
   el.hidden = !on || !fngData;
-  if (on && (!fngAt || Date.now() - fngAt > 30 * 60e3)){ fngAt = Date.now(); fngLoad().then(() => { el.hidden = !(ind.showFng ?? true) || !fngData; }); }
+  if (on && (!fngAt || Date.now() - fngAt > 10 * 60e3)){ fngAt = Date.now(); fngLoad().then(() => { el.hidden = !(ind.showFng ?? true) || !fngData; }); }
   fngDraw();
 }
 try { const c = JSON.parse(localStorage.getItem('mt.fngCache') || 'null'); if (c) fngData = c; } catch {}
 $('fng').onclick = () => window.open('https://coinmarketcap.com/es/charts/fear-and-greed-index/', '_blank');
-setInterval(() => { try { fngShow(); } catch {} }, 10 * 60e3);
+setInterval(() => { try { fngShow(); } catch {} }, 5 * 60e3);
 
 /* ---------- Mapa de liquidez ----------
    Cada vela «abre» posiciones apalancadas en su precio medio, en proporción a su volumen.
