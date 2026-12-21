@@ -683,7 +683,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
         <button id="grpDel" class="ghost" title="Eliminar el grupo">🗑</button>
       </div>
       <div class="row">
-        <input id="addInput" placeholder="Ej.: SOL o XRPUSD bitstamp" aria-label="Añadir activo" autocomplete="off">
+        <input id="addInput" placeholder="Ej.: SOL, XRPUSD bitstamp o AAPL acción" aria-label="Añadir activo" autocomplete="off">
         <button id="addBtn">Añadir</button>
       </div>
       <div class="whead"><button id="sortName" title="Ordenar por nombre">Activo</button><span>Precio</span><button id="sortChg" title="Ordenar por % de cambio">%</button><span></span></div>
@@ -783,7 +783,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <div class="dfoot"><span id="noteSaved">Se guarda solo mientras escribís.</span><button id="noteGo" class="ghost">Ver en el gráfico</button><button id="noteDel" class="ghost del">Quitar del registro</button></div>
 </dialog>
 <dialog id="symDlg">
-  <div class="sdIn"><input id="sdQ" placeholder="Buscar o escribir: SOL, XRPUSD bitstamp…" autocomplete="off" spellcheck="false"><button id="sdClose" class="ghost">Cerrar</button></div>
+  <div class="sdIn"><input id="sdQ" placeholder="Buscar o escribir: SOL, XRPUSD bitstamp, AAPL acción…" autocomplete="off" spellcheck="false"><button id="sdClose" class="ghost">Cerrar</button></div>
   <ul id="sdList"></ul>
 </dialog>
 <dialog id="shareDlg">
@@ -815,6 +815,13 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     </div>
     <div class="rowb" style="margin-top:8px"><button id="syConnect" class="ghost">Conectar</button><button id="syNow" class="ghost">Sincronizar ahora</button><button id="syOff" class="ghost del">Desconectar</button></div>
     <p id="syStatus"></p>
+    <h3 id="stSec">Acciones (Twelve Data y Finnhub)</h3>
+    <div class="syncForm">
+      <input id="stTd" type="password" placeholder="Clave de Twelve Data (velas)" autocomplete="off">
+      <input id="stFh" type="password" placeholder="Clave de Finnhub (precio en vivo, opcional)" autocomplete="off">
+    </div>
+    <div class="rowb" style="margin-top:8px"><button id="stSave" class="ghost">Guardar claves</button><button id="stDel" class="ghost del">Borrar claves</button></div>
+    <p id="stInfo">Para añadir una acción escribí el símbolo y «acción», por ejemplo «AAPL acción» o «NVDA acción». Las claves gratis se sacan en twelvedata.com y finnhub.io; quedan solo en este equipo y no se sincronizan.</p>
     <h3>Diagnóstico</h3>
     <p id="diagVer"></p>
     <pre id="diagLog" style="max-height:160px;overflow:auto;font-size:11px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;margin:6px 0 0"></pre>
@@ -901,7 +908,7 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.tdKey' || k === 'mt.fhKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
   let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
@@ -1113,7 +1120,10 @@ const P = {
 /* Bitstamp: solo para los activos marcados como «BITSTAMP:», por ejemplo BITSTAMP:BTCUSD */
 const BS = 'BITSTAMP:';
 const isBS = s => s.startsWith(BS);
-const dispName = s => isBS(s) ? s.slice(BS.length) : s;
+const ST = 'ACC:';   // acciones, por ejemplo ACC:AAPL
+const isST = s => s.startsWith(ST);
+const isEx = s => isBS(s) || isST(s);   // activos que no son de Binance/OKX
+const dispName = s => isBS(s) ? s.slice(BS.length) : isST(s) ? s.slice(ST.length) : s;
 const BS_STEP = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200, '1d': 86400, '3d': 259200 };
 // Inicio (en segundos UTC) de la vela que contiene el momento u, para cualquier temporalidad
 function bucketStart(u, tf){
@@ -1167,14 +1177,102 @@ P.bitstamp = {
     return { close(){ alive = false; clearInterval(iv); }, set onclose(f){}, get onclose(){ return null; } };
   }
 };
-const provFor = s => isBS(s) ? P.bitstamp : prov;
+/* ---------- Acciones: velas de Twelve Data y precio en vivo de Finnhub ----------
+   Los activos de acciones se guardan como «ACC:AAPL». Las claves quedan solo en este equipo (no se sincronizan). */
+const stKey = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const TD_INT = { '1m': '1min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1h', '2h': '2h', '4h': '4h', '8h': '8h', '1d': '1day', '1w': '1week', '1M': '1month' };
+const TD_SRC = { '3m': '1m', '6h': '1h', '12h': '4h', '3d': '1d' };
+const TF_SEC = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '8h': 28800, '12h': 43200, '1d': 86400, '3d': 259200 };
+function stNeedKey(){ toast('Para ver acciones falta tu clave de Twelve Data: «⋯» → Acciones.'); try { $('moreBtn').click(); setTimeout(() => $('stSec').scrollIntoView({ block: 'center' }), 200); } catch {} }
+// Un solo WebSocket de Finnhub para todo (el plan gratis permite una conexión)
+const FH = {
+  ws: null, subs: new Map(), wanted: new Set(), retry: null,
+  open(){
+    const k = stKey('mt.fhKey'); if (!k || this.ws) return;
+    const ws = new WebSocket('wss://ws.finnhub.io?token=' + encodeURIComponent(k)); this.ws = ws;
+    ws.onopen = () => this.wanted.forEach(s => ws.send(JSON.stringify({ type: 'subscribe', symbol: s })));
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.type !== 'trade' || !m.data) return; m.data.forEach(d => (this.subs.get(d.s) || []).forEach(f => f(d))); };
+    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; if (this.wanted.size){ clearTimeout(this.retry); this.retry = setTimeout(() => this.open(), 5000); } };
+  },
+  on(sym, f){
+    const L = this.subs.get(sym) || new Set(); L.add(f); this.subs.set(sym, L);
+    if (!this.wanted.has(sym)){ this.wanted.add(sym); if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: 'subscribe', symbol: sym })); }
+    this.open();
+    return () => {
+      L.delete(f);
+      if (!L.size){ this.subs.delete(sym); this.wanted.delete(sym); if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: 'unsubscribe', symbol: sym })); }
+      if (!this.wanted.size && this.ws){ const w = this.ws; this.ws = null; try { w.close(); } catch {} }
+    };
+  }
+};
+P.stock = {
+  key: 'stock', name: 'Twelve Data',
+  noAutoOlder: true,   // cada pedido gasta crédito: más historial solo al llegar al borde a mano
+  tk: s => dispName(s),
+  async td(params){
+    const k = stKey('mt.tdKey'); if (!k){ stNeedKey(); throw new Error('falta la clave de Twelve Data. '); }
+    const j = await getJSON('https://api.twelvedata.com/time_series?' + params + '&timezone=UTC&order=asc&apikey=' + encodeURIComponent(k));
+    if (j.status === 'error'){
+      const m = String(j.message || '');
+      throw new Error(/credits|limit/i.test(m) ? 'Twelve Data: se usaron los créditos de este minuto o del día; probá en un rato. ' : /symbol|not found|invalid/i.test(m) ? 'Twelve Data no tiene esa acción. ' : 'Twelve Data: ' + m + ' ');
+    }
+    return (j.values || []).map(v => ({ time: Date.parse(v.datetime.replace(' ', 'T') + (v.datetime.length > 10 ? 'Z' : 'T00:00:00Z')) / 1000 + TZ, open: +v.open, high: +v.high, low: +v.low, close: +v.close, volume: +(v.volume || 0) }));
+  },
+  src(tf){ return TD_INT[tf] ? tf : TD_SRC[tf] || '1d'; },
+  async klines(sym, tf){ const s = this.src(tf), r = await this.td('symbol=' + encodeURIComponent(this.tk(sym)) + '&interval=' + TD_INT[s] + '&outputsize=5000'); return s === tf ? r : aggBars(r, tf); },
+  async older(sym, tf, beforeMs){
+    const s = this.src(tf), end = new Date(beforeMs - 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const r = await this.td('symbol=' + encodeURIComponent(this.tk(sym)) + '&interval=' + TD_INT[s] + '&outputsize=5000&end_date=' + encodeURIComponent(end));
+    return s === tf ? r : aggBars(r, tf);
+  },
+  async exists(sym){ try { const r = await this.td('symbol=' + encodeURIComponent(this.tk(sym)) + '&interval=1day&outputsize=1'); return r.length > 0; } catch (e){ return false; } },
+  // vela en vivo: con Finnhub (cada operación); sin Finnhub, se vuelve a pedir la última vela cada 2 minutos
+  klineWS(sym, tf, onBar){
+    const step = TF_SEC[tf]; let cur = null, off = null, alive = true, h = { onclose: null, close(){} };
+    const slot = u => {
+      if (!step) return bucketStart(u, tf);
+      const lb = bars.at(-1); if (off == null) off = lb ? ((lb.time - TZ) % step + step) % step : 0;
+      return Math.floor((u - off) / step) * step + off;
+    };
+    if (stKey('mt.fhKey')){
+      const un = FH.on(this.tk(sym), d => {
+        if (!alive) return;
+        const p = +d.p, t = slot(Math.floor(d.t / 1000)) + TZ;
+        if (!cur || cur.time !== t){ const lb = bars.at(-1); if (lb && t < lb.time) return; cur = lb && lb.time === t ? { ...lb } : { time: t, open: p, high: p, low: p, close: p, volume: 0 }; }
+        cur.high = Math.max(cur.high, p); cur.low = Math.min(cur.low, p); cur.close = p; cur.volume += +d.v || 0;
+        onBar({ ...cur });
+      });
+      h.close = () => { alive = false; un(); };
+    } else {
+      const self = this, iv = setInterval(async () => { try { const r = await self.td('symbol=' + encodeURIComponent(self.tk(sym)) + '&interval=' + TD_INT[self.src(tf)] + '&outputsize=2'); if (alive && r.length && self.src(tf) === tf) r.forEach(onBar); } catch {} }, 120000);
+      h.close = () => { alive = false; clearInterval(iv); };
+    }
+    return h;
+  },
+  // precio y cambio del día (contra el cierre anterior) para la lista: Finnhub
+  tickerWS(syms, onTick){
+    const k = stKey('mt.fhKey'); let alive = true, i = 0;
+    const unsubs = k ? syms.map(s => FH.on(this.tk(s), d => { if (alive && last[s] && last[s].o) onTick(s, +d.p, last[s].o); })) : [];
+    const poll = async () => {
+      if (!k) return;
+      for (const s of syms){
+        try { const j = await getJSON('https://finnhub.io/api/v1/quote?symbol=' + encodeURIComponent(this.tk(s)) + '&token=' + encodeURIComponent(k)); if (alive && j && j.c) onTick(s, +j.c, +j.pc || +j.o); } catch {}
+        await new Promise(r => setTimeout(r, 1200));
+      }
+    };
+    poll(); const iv = setInterval(poll, Math.max(30000, syms.length * 2500));
+    return { close(){ alive = false; clearInterval(iv); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
+  }
+};
+const provFor = s => isBS(s) ? P.bitstamp : isST(s) ? P.stock : prov;
 const isBTC = s => /^BTC/.test(dispName(s));
 let prov = P[LS.get('mt.prov', 'binance')] || P.binance;
-if (prov === P.bitstamp) prov = P.binance;
+if (prov === P.bitstamp || prov === P.stock) prov = P.binance;
 async function fetchBars(sym, tf){
   lastErr = '';
   if (isBS(sym)){ const b = await P.bitstamp.klines(sym, tf); if (!b.length) throw new Error('Bitstamp no devolvió velas para ' + dispName(sym) + '. '); return b; }
-  const order = [prov, ...Object.values(P).filter(p => p !== prov && p !== P.bitstamp)];
+  if (isST(sym)){ const b = await P.stock.klines(sym, tf); if (!b.length) throw new Error('Twelve Data no devolvió velas para ' + dispName(sym) + '. '); return b; }
+  const order = [prov, ...Object.values(P).filter(p => p !== prov && p !== P.bitstamp && p !== P.stock)];
   for (const p of order){
     try {
       const b = await p.klines(sym, tf);
@@ -1226,6 +1324,7 @@ const tfSec = () => (TF.find(t => t[0] === state.tf) || TF[3])[2];
 /* ---------- Formato ---------- */
 const precFor = p => p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.01 ? 5 : 8;
 const fmtPrice = p => p.toLocaleString('es-ES', { minimumFractionDigits: precFor(p), maximumFractionDigits: precFor(p) });
+const fmtPriceS = (s, p) => typeof isST === 'function' && isST(s) ? p.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fmtPrice(p);
 const fmtPct = v => (v >= 0 ? '+' : '') + v.toFixed(2).replace('.', ',') + ' %';
 const parseNum = s => { s = String(s).trim().replace(/\s/g, ''); return parseFloat(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s); };
 
@@ -1338,7 +1437,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 00:55';
+const APP_VER = '22/12/2026 01:30';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1392,7 +1491,7 @@ async function load(retry){
   }
   clearTimeout(loadWatch);
   dlog('Cargado ' + dispName(sym) + ' ' + tf + ': ' + bars.length + ' velas (' + provFor(sym).name + ')');
-  const prec = precFor(bars.at(-1).close);
+  const prec = isST(sym) ? 2 : precFor(bars.at(-1).close);
   candles.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec } });
   candles.setData(bars); updFuture();
   if (dispSeries) dispSeries.setData(dispData());
@@ -1408,7 +1507,7 @@ async function load(retry){
   setTimeout(() => { try { if (seq === loadSeq && bars.length && candles.data && candles.data().length === 0){ dlog('Gráfico vacío: se vuelven a poner las velas'); candles.setData(bars); vol.setData(bars.map(volBar)); updFuture(); indApply(); } } catch {} }, 1500);
   if (afterLoad){ const cb = afterLoad; afterLoad = null; setTimeout(cb, 60); }
   // más historial de entrada: se piden velas anteriores en segundo plano
-  (async () => { for (let k = 0; k < 4; k++){ await new Promise(r => setTimeout(r, 400)); if (seq !== loadSeq || replay || noMoreOld) return; await loadOlder(); } })();
+  (async () => { for (let k = 0; k < 4; k++){ await new Promise(r => setTimeout(r, 400)); if (seq !== loadSeq || replay || noMoreOld || provFor(state.sym).noAutoOlder) return; await loadOlder(); } })();
 }
 // al volver a la terminal (teléfono), si el gráfico quedó vacío se vuelve a cargar
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !bars.length) load(); });
@@ -1438,10 +1537,11 @@ function openKline(){
   ws.onclose = () => { if (klineWs === ws) setTimeout(() => { if (klineWs === ws) openKline(); }, 3000); };
 }
 
-let bsTick = null;
+let bsTick = null, stTick = null;
 function openTicker(){
   if (tickWs){ tickWs.onclose = null; tickWs.close(); }
   if (bsTick){ bsTick.close(); bsTick = null; }
+  if (stTick){ stTick.close(); stTick = null; }
   const all = [...new Set([...watch, state.sym, ...alerts.filter(a => a.active).map(a => a.sym)])];
   const onTick = (s, c, o) => {
     last[s] = { c, o };
@@ -1449,8 +1549,9 @@ function openTicker(){
     if (s === state.sym) updateHeader();
     checkAlerts(s, c);
   };
-  const bs = all.filter(isBS), syms = all.filter(s => !isBS(s));
+  const bs = all.filter(isBS), st = all.filter(isST), syms = all.filter(s => !isEx(s));
   if (bs.length) bsTick = P.bitstamp.tickerWS(bs, onTick);
+  if (st.length) stTick = P.stock.tickerWS(st, onTick);
   if (!syms.length){ tickWs = null; return; }
   const ws = prov.tickerWS(syms, onTick);
   tickWs = ws;
@@ -1460,18 +1561,18 @@ function openTicker(){
 let hdrLast = { sym: '', p: null };
 function updateHeader(){
   const s = state.sym, L = last[s];
-  $('symName').textContent = isBS(s) ? dispName(s) + ' · Bitstamp' : s;
-  $('symName').className = isBS(s) ? 'bs' : '';
+  $('symName').textContent = isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + ' · Acción' : s;
+  $('symName').className = isEx(s) ? 'bs' : '';
   const p = L ? L.c : bars.at(-1)?.close;
   if (p == null) return;
-  $('symPrice').textContent = fmtPrice(p);
+  $('symPrice').textContent = fmtPriceS(s, p);
   // verde si el último precio subió, rojo si bajó
   if (hdrLast.sym === s && hdrLast.p != null && p !== hdrLast.p) $('symPrice').className = p > hdrLast.p ? 'up' : 'down';
   if (hdrLast.sym !== s) $('symPrice').className = '';
   hdrLast = { sym: s, p };
   if (L && L.o){
     const ch = (L.c - L.o) / L.o * 100;
-    $('symChg').textContent = fmtPct(ch) + ' en 24 h';
+    $('symChg').textContent = fmtPct(ch) + (isST(state.sym) ? ' en el día' : ' en 24 h');
     $('symChg').className = ch >= 0 ? 'up' : 'down';
   }
   document.title = fmtPrice(p) + ' ' + s;
@@ -1516,6 +1617,7 @@ function renderWatch(){
     li.innerHTML = '<span class="n"></span><span class="p">—</span><span class="c"></span><button class="x" title="Quitar">×</button>';
     li.querySelector('.n').textContent = dispName(s);
     if (isBS(s)){ li.classList.add('bs'); li.title = dispName(s) + ' de Bitstamp'; }
+    if (isST(s)){ li.classList.add('bs', 'st'); li.title = 'Acción ' + dispName(s) + ' (Twelve Data)'; }
     li.onclick = () => selectSym(s);
     li.querySelector('.x').onclick = ev => {
       ev.stopPropagation();
@@ -1530,7 +1632,7 @@ function renderWatch(){
 function updateWatchRow(s){
   const li = document.querySelector(`#watch li[data-s="${s}"]`); const L = last[s];
   if (!li || !L) return;
-  li.querySelector('.p').textContent = fmtPrice(L.c);
+  li.querySelector('.p').textContent = fmtPriceS(s, L.c);
   const ch = (L.c - L.o) / L.o * 100, c = li.querySelector('.c');
   c.textContent = fmtPct(ch); c.className = 'c ' + (ch >= 0 ? 'up' : 'down');
 }
@@ -1545,13 +1647,14 @@ function selectSym(s, remote){
   renderWatch(); renderAlerts(); load(); openTicker(); select(null);
 }
 async function addSym(){
-  let raw = $('addInput').value.trim().toUpperCase(), bs = /BITSTAMP/.test(raw);
-  let s = raw.replace(/BITSTAMP/g, '').replace(/[^A-Z0-9]/g, '');
+  let raw = $('addInput').value.trim().toUpperCase(), bs = /BITSTAMP/.test(raw), st = /\b(ACCI[OÓ]N|ACCION|ACC|STOCK)\b/.test(raw);
+  let s = raw.replace(/BITSTAMP/g, '').replace(/\b(ACCI[OÓ]N|ACCION|ACC|STOCK)\b/g, '').replace(/[^A-Z0-9.]/g, '');
   if (!s) return;
-  if (bs){ if (!/(USD|EUR|USDT|USDC|BTC|GBP)$/.test(s) || s === 'BTC') s += 'USD'; s = BS + s; }   // ej.: «XRPUSD bitstamp»
+  if (st){ if (!stKey('mt.tdKey')) return stNeedKey(); s = ST + s; }
+  else if (bs){ if (!/(USD|EUR|USDT|USDC|BTC|GBP)$/.test(s) || s === 'BTC') s += 'USD'; s = BS + s; }   // ej.: «XRPUSD bitstamp»
   else if (!/(USDT|USDC|FDUSD|BTC|ETH|EUR|BNB)$/.test(s) || s === 'BTC' || s === 'ETH' || s === 'BNB') s += 'USDT';
   if (watch.includes(s)) { selectSym(s); $('addInput').value = ''; return; }
-  if (!(await provFor(s).exists(s))) return toast('No encontré ' + dispName(s) + ' en ' + provFor(s).name + '. Prueba con el nombre del par, por ejemplo SOLUSDT, o «XRPUSD bitstamp».');
+  if (!(await provFor(s).exists(s))) return toast('No encontré ' + dispName(s) + ' en ' + provFor(s).name + (isST(s) ? '. Escribí el símbolo de la acción de EE. UU., por ejemplo «AAPL acción».' : '. Prueba con el nombre del par, por ejemplo SOLUSDT, «XRPUSD bitstamp» o «AAPL acción».'));
   watch.push(s); saveGroups(); $('addInput').value = '';
   selectSym(s);
 }
@@ -1560,11 +1663,11 @@ $('addBtn').onclick = addSym;
 function sdAll(){ const o = []; groups.forEach(g => g.syms.forEach(x => { if (!o.some(y => y.s === x)) o.push({ s: x, g: g.name }); })); return o; }
 function sdRender(){
   const q = $('sdQ').value.trim().toUpperCase().replace(/\s+/g, ''), L = $('sdList'); L.innerHTML = '';
-  const qq = q.replace('BITSTAMP', '');
-  const items = sdAll().filter(it => !qq || it.s.replace(BS, '').includes(qq) || (q.includes('BITSTAMP') && isBS(it.s) && it.s.includes(qq)));
+  const qq = q.replace('BITSTAMP', '').replace(/ACCI[OÓ]N|STOCK/, '');
+  const items = sdAll().filter(it => !qq || dispName(it.s).includes(qq) || (q.includes('BITSTAMP') && isBS(it.s) && it.s.includes(qq)));
   items.slice(0, 200).forEach((it, k) => {
     const li = document.createElement('li'); if (it.s === state.sym) li.className = 'cur'; if (k === 0 && q) li.classList.add('on');
-    const a = document.createElement('span'); a.textContent = dispName(it.s) + (isBS(it.s) ? ' · Bitstamp' : '');
+    const a = document.createElement('span'); a.textContent = dispName(it.s) + (isBS(it.s) ? ' · Bitstamp' : isST(it.s) ? ' · Acción' : '');
     const b = document.createElement('small'); b.textContent = it.g;
     li.append(a, b); li.onclick = () => { $('symDlg').close(); if (it.s !== state.sym) selectSym(it.s); }; L.appendChild(li);
   });
@@ -5414,6 +5517,18 @@ $('moreBtn').onclick = () => {
   $('moreDlg').showModal();
 };
 $('moreClose').onclick = () => $('moreDlg').close();
+{ // claves de acciones: se muestran tapadas, solo los últimos 4 caracteres
+  const show = () => { const a = stKey('mt.tdKey'), b = stKey('mt.fhKey'); $('stTd').value = ''; $('stFh').value = ''; $('stTd').placeholder = a ? 'Twelve Data guardada (…' + a.slice(-4) + ')' : 'Clave de Twelve Data (velas)'; $('stFh').placeholder = b ? 'Finnhub guardada (…' + b.slice(-4) + ')' : 'Clave de Finnhub (precio en vivo, opcional)'; };
+  show(); $('moreBtn').addEventListener('click', show);
+  $('stSave').onclick = () => {
+    const a = $('stTd').value.trim(), b = $('stFh').value.trim();
+    try { if (a) localStorage.setItem('mt.tdKey', a); if (b) localStorage.setItem('mt.fhKey', b); } catch {}
+    show(); toast(a || b ? 'Claves guardadas en este equipo.' : 'No escribiste ninguna clave nueva.');
+    if (b && FH.ws){ const w = FH.ws; FH.ws = null; try { w.close(); } catch {} }
+    if (isST(state.sym)){ load(); openKline(); } openTicker();
+  };
+  $('stDel').onclick = () => { try { localStorage.removeItem('mt.tdKey'); localStorage.removeItem('mt.fhKey'); } catch {} show(); toast('Claves de acciones borradas de este equipo.'); };
+}
 $('moreBtn').addEventListener('click', () => { $('diagVer').textContent = 'Versión ' + APP_VER + ' · ' + (location.protocol === 'file:' ? 'archivo en la PC' : location.host) + ' · ' + (navigator.userAgent.match(/iPhone|iPad|Android|Windows|Mac/) || ['?'])[0]; $('diagLog').textContent = diag.slice().reverse().join('\n') || 'Sin novedades.'; });
 $('diagCopy').onclick = async () => { const t = $('diagVer').textContent + '\n' + diag.join('\n'); try { await navigator.clipboard.writeText(t); toast('Diagnóstico copiado. Pegámelo en el chat.'); } catch { toast('No se pudo copiar; mandame una captura.'); } };
 // sincronización: estado en la cabecera y formulario en «Más»
@@ -5711,7 +5826,7 @@ const aiCandles = (B, k) => B.slice(-k).map(b => aiT(b.time) + ' ' + [b.open, b.
 function aiContext(){
   const L = [];
   L.push('Ahora: ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
-  L.push('Activo: ' + dispName(state.sym) + (isBS(state.sym) ? ' (Bitstamp)' : '') + ' · temporalidad: ' + state.tf + (bars.length ? ' · último precio: ' + aiR(bars[bars.length - 1].close) : ''));
+  L.push('Activo: ' + dispName(state.sym) + (isBS(state.sym) ? ' (Bitstamp)' : isST(state.sym) ? ' (acción de EE. UU.)' : '') + ' · temporalidad: ' + state.tf + (bars.length ? ' · último precio: ' + aiR(bars[bars.length - 1].close) : ''));
   const on = [['showEw', 'Elliott'], ['showSwing', 'Swing'], ['showZt', 'Trades ZS'], ['showZs', 'EMA y Pivotes'], ['showRsi', 'RSI'], ['showSqz', 'Squeeze'], ['showLiq', 'Liquidez'], ['showAnual', 'Niveles PAA'], ['showBtc', 'Niveles BTC/ETH']].filter(([k]) => ind.on && ind[k]).map(x => x[1]);
   L.push('Indicadores encendidos: ' + (on.length ? on.join(', ') : 'ninguno'));
   if (bars.length) L.push('Últimas velas (' + state.tf + ', fecha UTC, apertura máximo mínimo cierre):\n' + aiCandles(bars, 120));
