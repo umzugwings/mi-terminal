@@ -882,7 +882,7 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
   let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
@@ -1319,7 +1319,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 21:45';
+const APP_VER = '21/12/2026 22:15';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3853,12 +3853,14 @@ function ewComboFig(pts){
   return { t: triple ? 'wxyxz' : 'wxy', name: triple ? 'Triple: W-X-Y-X-Z' : (fs.every(f => f.t === 'zz') ? 'Doble zigzag W-X-Y' : 'Combinación W-X-Y'), q: q / fs.length * 0.9, parts };
 }
 const EW_FIGS = [[5, [ewImpulseFig, 1.3], [ewDiagonalFig, 1.1], [ewTriangleFig, 1.05]], [3, [ewCorr3, 1.0]], [7, [ewComboFig, 0.95]], [9, [ewComboFig, 0.93]], [11, [ewComboFig, 0.92]], [13, [ewComboFig, 0.9]]];
-// Mejor cobertura de todo el historial
-function ewHistory(P){
-  const n = P.length; if (n < 4) return [];
-  const best = new Array(n).fill(-Infinity), from = new Array(n).fill(null); best[0] = 0;
+// Cobertura de todo el historial: cada tramo tiene que quedar dentro de una figura.
+// Un tramo suelto (sin figura) solo se acepta con una penalidad grande y se marca con "?".
+const EW_GAP = -6;
+function ewDP(P){
+  const n = P.length, best = new Array(n).fill(-Infinity), from = new Array(n).fill(null); if (!n) return { best, from };
+  best[0] = 0;
   for (let j = 1; j < n; j++){
-    if (best[j - 1] - 1 > best[j]){ best[j] = best[j - 1] - 1; from[j] = { i: j - 1, f: null }; }
+    if (best[j - 1] + EW_GAP > best[j]){ best[j] = best[j - 1] + EW_GAP; from[j] = { i: j - 1, f: null }; }
     for (const [len, ...cands] of EW_FIGS){
       const i = j - len; if (i < 0 || best[i] === -Infinity) continue;
       const pts = P.slice(i, j + 1);
@@ -3869,10 +3871,14 @@ function ewHistory(P){
       }
     }
   }
-  const out = []; let j = n - 1;
-  while (j > 0 && from[j]){ const s = from[j]; if (s.f) out.push({ i0: s.i, i1: j, f: s.f, pts: P.slice(s.i, j + 1) }); j = s.i; }
+  return { best, from };
+}
+function ewBack(P, dp, j){
+  const out = [];
+  while (j > 0 && dp.from[j]){ const s = dp.from[j]; out.push(s.f ? { i0: s.i, i1: j, f: s.f, pts: P.slice(s.i, j + 1) } : { gap: true, i0: s.i, i1: j, pts: P.slice(s.i, j + 1) }); j = s.i; }
   return out.reverse();
 }
+function ewHistory(P){ const dp = ewDP(P); return ewBack(P, dp, P.length - 1); }
 
 // ===== Conteos posibles de la onda en curso (para elegir con un clic) =====
 // Junta todos los conteos válidos que terminan en el último giro: impulso (con o sin A-B-C), triángulo
@@ -3897,8 +3903,8 @@ function ewCands(P){
       const C = { imp: a, d, corr }, sc = ewScore(a, d);
       const labels = a.slice(1).map((_, k) => String(k + 1)).concat(corr.map((_, k) => 'ABC'[k]));
       add({ name: 'Impulso ' + (d > 0 ? 'alcista' : 'bajista') + ' ' + labels.join('-') + (lastProv ? ' (en curso)' : ''),
-        pts: a.concat(corr), labels, lines: [], plan: ewPlanNow(C), start: a[0].i,
-        rank: rest * 10 + (imp === 6 ? 3 : imp) - sc * 4 });
+        pts: a.concat(corr), labels, lines: [], plan: ewPlanNow(C), start: a[0].i, s,
+        w: 1.3, q: Math.max(0, 1 - sc), partial: imp < 6 || corr.length > 0 && corr.length < 3 || lastProv });
     }
   }
   // 2) triángulo al final (a-b-c, a-b-c-d en formación o a-b-c-d-e completo)
@@ -3934,7 +3940,7 @@ function ewCands(P){
     if (inv != null) Lv(inv, 'Invalida', 'inv'); if (conf != null) Lv(conf, 'Confirma si rompe', 'conf');
     const name = 'Triángulo ' + sub + ' ' + lab.join('-').toLowerCase() + (legs < 5 ? ' (en formación)' : '');
     const lines = legs >= 4 ? [[1, 3], [2, 4]] : [];
-    add({ name, pts, labels: lab, lines, plan: { msg, lv, inv, conf }, start: pts[0].i, rank: legs * 10 + (legs === 5 ? 2.5 : 2) });
+    add({ name, pts, labels: lab, lines, plan: { msg, lv, inv, conf }, start: pts[0].i, s, w: 1.05, q: 0.5, partial: legs < 5 || lastProv });
   }
   // 3) zigzag o plana al final (completa) y zigzag con A y B (falta la C)
   if (n >= 4){
@@ -3943,7 +3949,7 @@ function ewCands(P){
       const d0 = Math.sign(pts[1].p - pts[0].p), lv = [];
       lv.push({ p: pts[3].p - d0 * 0.618 * Math.abs(pts[3].p - pts[0].p), txt: 'Giro: 61,8 % de toda la corrección', kind: 'obj' });
       lv.push({ p: pts[2].p, txt: 'Confirma si rompe', kind: 'conf' });
-      add({ name: f.name + ' A-B-C completa', pts, labels: ['A', 'B', 'C'], lines: [], start: pts[0].i, rank: 30 + 1.5 + f.q,
+      add({ name: f.name + ' A-B-C completa', pts, labels: ['A', 'B', 'C'], lines: [], start: pts[0].i, s: n - 4, w: 1, q: f.q, partial: lastProv,
         plan: { msg: f.name + ' A-B-C completa: puede empezar un movimiento para el lado contrario.', lv, inv: null, conf: pts[2].p } });
     }
   }
@@ -3953,7 +3959,7 @@ function ewCands(P){
       const d0 = Math.sign(pts[1].p - pts[0].p), lv = [];
       lv.push({ p: pts[2].p + d0 * L[0], txt: 'Onda C = onda A', kind: 'obj' }); lv.push({ p: pts[2].p + d0 * 1.618 * L[0], txt: 'Onda C: 1,618 de la A', kind: 'obj' });
       lv.push({ p: pts[0].p, txt: 'Invalida', kind: 'inv' }); lv.push({ p: pts[1].p, txt: 'Confirma si rompe', kind: 'conf' });
-      add({ name: 'Zigzag A-B, falta la C', pts, labels: ['A', 'B'], lines: [], start: pts[0].i, rank: 20 + 1 - Math.abs(b - 0.618),
+      add({ name: 'Zigzag A-B, falta la C', pts, labels: ['A', 'B'], lines: [], start: pts[0].i, s: n - 3, w: 1, q: Math.max(0, 1 - Math.abs(b - 0.618) * 2), partial: true,
         plan: { msg: 'Zigzag: A y B hechas, ahora la C.', lv, inv: pts[0].p, conf: pts[1].p } });
     }
   }
@@ -3962,7 +3968,7 @@ function ewCands(P){
     const pts = P.slice(n - 6), f = ewDiagonalFig(pts);
     if (f){
       const lv = [{ p: pts[0].p, txt: 'Objetivo: origen de la diagonal', kind: 'obj' }, { p: pts[4].p, txt: 'Confirma si rompe', kind: 'conf' }, { p: pts[5].p, txt: 'Invalida', kind: 'inv' }];
-      add({ name: f.name + ' completa', pts, labels: ['1', '2', '3', '4', '5'], lines: [[1, 3], [2, 4]], start: pts[0].i, rank: 50 + 2.5 + f.q,
+      add({ name: f.name + ' completa', pts, labels: ['1', '2', '3', '4', '5'], lines: [[1, 3], [2, 4]], start: pts[0].i, s: n - 6, w: 1.1, q: f.q, partial: lastProv,
         plan: { msg: f.name + ' completa: suele dar un giro rápido hasta donde empezó.', lv, inv: pts[5].p, conf: pts[4].p } });
     }
   }
@@ -3973,31 +3979,31 @@ function ewCands(P){
     const names = f.parts.length === 5 ? ['W', 'X', 'Y', 'X', 'Z'] : ['W', 'X', 'Y']; const labels = []; let k = 0;
     f.parts.forEach((len, s) => { for (let m = 1; m < len; m++) labels.push('·' + 'abcde'[m - 1]); k += len; labels.push(names[s]); });
     const lv = [{ p: pts[pts.length - 2].p, txt: 'Confirma si rompe', kind: 'conf' }];
-    add({ name: f.name + ' completa', pts, labels, lines: [], start: pts[0].i, rank: legs * 10 + 2 + f.q,
+    add({ name: f.name + ' completa', pts, labels, lines: [], start: pts[0].i, s: n - 1 - legs, w: 0.95, q: f.q, partial: lastProv,
       plan: { msg: f.name + ' completa: la corrección puede haber terminado.', lv, inv: null, conf: pts[pts.length - 2].p } });
   }
-  out.sort((a, b) => b.rank - a.rank);
-  return out.slice(0, 6);
+  // último recurso: solo el tramo en curso, sin figura clara todavía
+  if (!out.length){ const pts = P.slice(n - 2), prev = ewBack(P, ewDP(P), n - 2).pop();
+    const pn = prev && prev.f ? prev.f.name.toLowerCase() : null, imp = prev && prev.f && (prev.f.t === 'imp' || prev.f.t === 'diag');
+    add({ name: pn ? 'Tramo nuevo después de ' + pn : 'Tramo en curso, todavía sin figura clara', pts, labels: [], lines: [], start: pts[0].i, s: n - 2, w: 0.3, q: 0, partial: true,
+      plan: { msg: pn ? 'Terminó ' + pn + (imp ? '; lo normal ahora es una corrección.' : '; puede empezar un movimiento nuevo.') + ' El último tramo todavía no completa ninguna figura.' : 'El último tramo todavía no completa ninguna figura.', lv: [], inv: null, conf: null } }); }
+  return out;
 }
 function ewRenderList(R){
   let el = $('ewAlts');
   if (!el){ el = document.createElement('div'); el.id = 'ewAlts'; $('overlay').parentNode.appendChild(el); }
   if (!ind.on || !ind.showEw || !ind.ewList || !R){ el.hidden = true; return; }
   const key = R.key + '|' + JSON.stringify(ind.ewPick || {}) + '|' + ind.ewShowMinor;
-  if (el.dataset.k === key + '|' + (ind.ewListOpen !== false)){ el.hidden = false; return; }
-  el.dataset.k = key + '|' + (ind.ewListOpen !== false); el.hidden = false; el.innerHTML = '';
-  const top = document.createElement('button'); top.className = 'ewi ewt'; top.textContent = (ind.ewListOpen !== false ? '▾ ' : '▸ ') + 'Conteos posibles';
-  top.onclick = () => indToggle(() => { ind.ewListOpen = ind.ewListOpen === false; });
-  el.appendChild(top); el.classList.toggle('closed', ind.ewListOpen === false);
-  if (ind.ewListOpen === false) return;
+  if (el.dataset.k === key){ el.hidden = false; return; }
+  el.dataset.k = key; el.hidden = false; el.innerHTML = '';
   R.deg.forEach((D, k) => {
     if (!D.major && !ind.ewShowMinor) return;
-    const h = document.createElement('div'); h.className = 'ewh'; h.textContent = D.major ? 'Grado mayor' : 'Grado menor';
+    const h = document.createElement('div'); h.className = 'ewh'; h.textContent = D.major ? 'Conteos posibles · grado mayor' : 'Conteos posibles · grado menor';
     h.style.color = D.major ? ind.ewColM : ind.ewColm; el.appendChild(h);
     if (!D.alts.length){ const e = document.createElement('div'); e.className = 'ewi off'; e.textContent = 'Ninguno claro todavía'; el.appendChild(e); }
     D.alts.forEach((c, j) => {
       const b = document.createElement('button'); b.className = 'ewi' + (j === D.pickI ? ' on' : '');
-      b.textContent = (j + 1) + '. ' + c.name; b.title = c.plan ? c.plan.msg : '';
+      b.textContent = (j + 1) + '. ' + Math.round(c.prob * 100) + ' % · ' + c.name; b.title = c.plan ? c.plan.msg : '';
       b.onclick = () => indToggle(() => { ind.ewPick = Object.assign({}, ind.ewPick, { [D.major ? 'M' : 'm']: j }); });
       el.appendChild(b);
     });
@@ -4014,9 +4020,16 @@ function ewCalc(){
   if (ewCache.key === key) return ewCache.res;
   const atr = ewAtr(14);
   const deg = [ind.ewMajor, ind.ewMinor].map((m, k) => {
-    const P = ewZigzag(atr, m), alts = ewCands(P), pk = (ind.ewPick || {})[k === 0 ? 'M' : 'm'];
+    const P = ewZigzag(atr, m), dp = ewDP(P);
+    // cada conteo posible = todo el historial explicado hasta donde empieza + la figura en curso
+    let alts = ewCands(P).map(c => {
+      const legs = c.pts.length - 1, base = dp.best[c.s];
+      return Object.assign(c, { total: base === -Infinity || base == null ? -Infinity : base + legs * c.w * (1 + c.q) * (c.partial ? 0.9 : 1) });
+    }).filter(c => c.total > -Infinity).sort((x, y) => y.total - x.total).slice(0, 10);
+    if (alts.length){ const T = 2, mx = alts[0].total, e = alts.map(c => Math.exp((c.total - mx) / T)), sum = e.reduce((u, v) => u + v, 0); alts.forEach((c, j) => c.prob = e[j] / sum); }
+    const pk = (ind.ewPick || {})[k === 0 ? 'M' : 'm'];
     const pickI = pk === -1 ? -1 : (pk != null && pk < alts.length ? pk : 0), cur = pickI >= 0 ? alts[pickI] || null : null;
-    const H = ind.ewHist ? ewHistory(P.filter(x => !x.prov)) : [];
+    const H = ind.ewHist ? ewBack(P, dp, cur ? cur.s : P.length - 1) : [];
     return { P, alts, pickI, cur, H, plan: cur ? cur.plan : null, major: k === 0 };
   });
   const res = { deg, key };
@@ -4063,6 +4076,7 @@ function ewDraw(pw){
     for (const F of D.H){
       const pts = F.pts, a = pts[0].i, b = pts[pts.length - 1].i;
       if (b > stop || b < vFrom - 5 || a > vTo + 5) continue;
+      if (F.gap){ path(pts, col, 1, [2, 4]); subLabel(pts[1], '?', col); continue; }
       path(pts, col, D.major ? 1.6 : 1, D.major ? [] : [4, 3]);
       const t = F.f.t;
       if (t === 'imp' || t === 'diag') pts.slice(1).forEach((pt, k) => label(pt, S.num[k], col, D.major));
@@ -4118,7 +4132,7 @@ function ewDraw(pw){
       if (!D.major && !ind.ewShowMinor) return;
       const name = D.major ? 'Elliott grado mayor' : 'Elliott grado menor', col = D.major ? ind.ewColM : ind.ewColm;
       if (!D.plan){ lines.push([name + ': ' + (D.pickI === -1 ? 'oculto.' : 'sin un conteo claro todavía.'), css('--muted')]); return; }
-      lines.push([name + ' (' + (D.pickI + 1) + ' de ' + D.alts.length + '): ' + D.plan.msg, col]);
+      lines.push([name + ' (' + (D.pickI + 1) + ' de ' + D.alts.length + ', ' + Math.round((D.cur.prob || 0) * 100) + ' %): ' + D.plan.msg, col]);
       const parts = [];
       if (D.plan.inv != null) parts.push('se invalida si pasa ' + fmtPrice(D.plan.inv));
       if (D.plan.conf != null) parts.push('se confirma si rompe ' + fmtPrice(D.plan.conf));
@@ -5457,8 +5471,11 @@ applyTheme(); renderTfs(); renderGroups(); renderWatch(); showTab(sideTab); rend
    Chat con la API de Anthropic usando la clave del propio usuario (se guarda solo en este dispositivo,
    no se sincroniza con GitHub). En cada mensaje Claude recibe el estado del gráfico y puede actuar con herramientas. */
 const AI_MODELS = [['claude-sonnet-5-5', 'Claude Sonnet 5.5 (rápido, recomendado)'], ['claude-opus-5-5', 'Claude Opus 5.5 (el más capaz, más caro)'], ['claude-haiku-5-5', 'Claude Haiku 5.5 (el más barato)']];
-let aiKey = (() => { try { return localStorage.getItem('mt.aiKey') || ''; } catch { return ''; } })();
-let aiModel = LS.get('mt.aiModel', AI_MODELS[0][0]);
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+let aiProv = LS.get('mt.aiProv', 'claude');                       // 'claude' (clave paga) o 'gemini' (nivel gratuito de Google)
+let aiKeyC = lsGet('mt.aiKey'), aiKeyG = lsGet('mt.aiKeyG');
+let aiKey = aiProv === 'gemini' ? aiKeyG : aiKeyC;
+let aiModel = LS.get('mt.aiModel', AI_MODELS[0][0]), aiModelG = LS.get('mt.aiModelG', ''), aiGModels = [];
 let aiChat = (() => { try { return JSON.parse(localStorage.getItem('mt.aiChat') || '[]'); } catch { return []; } })();   // [{role, text, acts?}]
 let aiBusy = false;
 const aiSaveChat = () => { try { localStorage.setItem('mt.aiChat', JSON.stringify(aiChat.slice(-40))); } catch {} };
@@ -5509,7 +5526,7 @@ function aiContext(){
   try {
     const R = ind.showEw ? ewCalc() : null;
     if (R) R.deg.forEach(D => {
-      L.push('Elliott ' + (D.major ? 'grado mayor' : 'grado menor') + ' · conteos posibles: ' + (D.alts.map((c, j) => (j + 1) + ') ' + c.name + (j === D.pickI ? ' [elegido]' : '')).join('; ') || 'ninguno'));
+      L.push('Elliott ' + (D.major ? 'grado mayor' : 'grado menor') + ' · conteos posibles (probabilidad estimada por el programa): ' + (D.alts.map((c, j) => (j + 1) + ') ' + Math.round((c.prob || 0) * 100) + ' % ' + c.name + (j === D.pickI ? ' [elegido]' : '')).join('; ') || 'ninguno'));
       if (D.plan) L.push('   Elegido: ' + D.plan.msg + (D.plan.inv != null ? ' Invalida: ' + aiR(D.plan.inv) + '.' : '') + (D.plan.conf != null ? ' Confirma: ' + aiR(D.plan.conf) + '.' : ''));
     });
   } catch {}
@@ -5574,6 +5591,7 @@ async function aiSend(text){
   const fixed = []; msgs.forEach(m => { const l = fixed[fixed.length - 1]; if (l && l.role === m.role){ l.content = [].concat(typeof l.content === 'string' ? [{ type: 'text', text: l.content }] : l.content, typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content); } else fixed.push(m); });
   while (fixed.length && fixed[0].role !== 'user') fixed.shift();
   const reply = { role: 'assistant', text: '', acts: [] }; aiChat.push(reply);
+  if (aiProv === 'gemini'){ await aiSendGemini(fixed, reply); aiBusy = false; aiSaveChat(); aiRender(); return; }
   try {
     for (let step = 0; step < 8; step++){
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -5594,10 +5612,52 @@ async function aiSend(text){
   if (!reply.text && !reply.acts.length) reply.text = '(sin respuesta)';
   aiBusy = false; aiSaveChat(); aiRender();
 }
+async function aiGeminiModels(){
+  if (!aiKeyG) return [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': aiKeyG } }), j = await r.json();
+    if (!r.ok) throw new Error(j.error ? j.error.message : 'error ' + r.status);
+    aiGModels = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(m.name) && !/(image|tts|embed|audio|live|vision|robotics|computer)/i.test(m.name))
+      .map(m => [m.name.replace(/^models\//, ''), m.displayName || m.name]);
+    aiGModels.sort((a, b) => b[0].localeCompare(a[0], 'en', { numeric: true }));
+    if (!aiModelG || !aiGModels.some(m => m[0] === aiModelG)){
+      const pick = aiGModels.find(m => /flash/i.test(m[0]) && !/(lite|preview|exp)/i.test(m[0])) || aiGModels.find(m => /flash/i.test(m[0])) || aiGModels[0];
+      if (pick){ aiModelG = pick[0]; LS.set('mt.aiModelG', aiModelG); }
+    }
+  } catch (e){ toast('Gemini: ' + e.message); }
+  return aiGModels;
+}
+async function aiSendGemini(fixed, reply){
+  if (!aiModelG) await aiGeminiModels();
+  const toParts = c => typeof c === 'string' ? [{ text: c }] : c.filter(x => x.type === 'text').map(x => ({ text: x.text }));
+  const contents = fixed.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: toParts(m.content) })).filter(m => m.parts.length);
+  const tools = [{ functionDeclarations: AI_TOOLS.map(t => { const o = { name: t.name, description: t.description }; if (Object.keys(t.input_schema.properties || {}).length) o.parameters = t.input_schema; return o; }) }];
+  try {
+    for (let step = 0; step < 8; step++){
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(aiModelG) + ':generateContent', { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': aiKeyG },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: AI_SYSTEM.replace('Sos Claude, integrado', 'Sos el asistente de IA integrado') }] }, contents, tools, generationConfig: { maxOutputTokens: 2000 } }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j && j.error ? j.error.message : 'error ' + r.status);
+      const cand = j.candidates && j.candidates[0]; if (!cand || !cand.content){ reply.text = reply.text || 'Gemini no respondió (' + ((cand && cand.finishReason) || 'sin datos') + ').'; break; }
+      const parts = cand.content.parts || [];
+      const texts = parts.filter(x => x.text).map(x => x.text).join('\n').trim();
+      if (texts) reply.text = (reply.text ? reply.text + '\n' : '') + texts;
+      const calls = parts.filter(x => x.functionCall);
+      contents.push({ role: 'model', parts });
+      if (!calls.length) break;
+      const res = [];
+      for (const c of calls){ let out; try { out = await aiRunTool(c.functionCall.name, c.functionCall.args || {}); } catch (e){ out = 'Error: ' + e.message; } reply.acts.push(out.split('\n')[0].slice(0, 120)); res.push({ functionResponse: { name: c.functionCall.name, response: { resultado: out } } }); }
+      contents.push({ role: 'user', parts: res }); aiRender();
+      if (calls.some(c => c.functionCall.name === 'cambiar_activo' || c.functionCall.name === 'cambiar_temporalidad')) await new Promise(res2 => setTimeout(res2, 2500));
+    }
+  } catch (e){ reply.text = (reply.text ? reply.text + '\n' : '') + 'No pude hablar con Gemini: ' + e.message + (/(key|api_key|permission|invalid)/i.test(e.message) ? ' Revisá la clave en ⚙.' : ''); }
+  if (!reply.text && !reply.acts.length) reply.text = '(sin respuesta)';
+}
 function aiRender(){
   const box = $('aiMsgs'); if (!box) return;
   box.innerHTML = '';
-  if (!aiChat.length){ const d = document.createElement('div'); d.className = 'aiHint'; d.textContent = aiKey ? 'Preguntame lo que quieras del gráfico, o pedime que cambie algo. Ej.: «¿cómo ves el conteo de Elliott?», «pasá a 4H y marcame el Fibonacci de la última subida».' : 'Para empezar, tocá ⚙ y pegá tu clave de la API de Claude.'; box.appendChild(d); }
+  if (!aiChat.length){ const d = document.createElement('div'); d.className = 'aiHint'; d.textContent = aiKey ? 'Preguntame lo que quieras del gráfico, o pedime que cambie algo. Ej.: «¿cómo ves el conteo de Elliott?», «pasá a 4H y marcame el Fibonacci de la última subida».' : 'Para empezar, tocá ⚙, elegí Claude o Gemini y pegá tu clave.'; box.appendChild(d); }
   aiChat.forEach(m => {
     const d = document.createElement('div'); d.className = 'aiMsg ' + m.role;
     if (m.text){ const p = document.createElement('div'); p.className = 'aiTxt'; p.textContent = m.text.replace(/\*\*(.+?)\*\*/g, '$1'); d.appendChild(p); }
@@ -5607,18 +5667,28 @@ function aiRender(){
   if (aiBusy){ const d = document.createElement('div'); d.className = 'aiMsg assistant'; d.innerHTML = '<div class="aiTxt aiDots">Pensando…</div>'; box.appendChild(d); }
   box.scrollTop = box.scrollHeight;
   $('aiSendB').disabled = aiBusy;
+  const t = $('aiTitle'); if (t) t.textContent = aiProv === 'gemini' ? 'Gemini' : 'Claude';
+  $('aiText').placeholder = 'Escribile a ' + (aiProv === 'gemini' ? 'Gemini' : 'Claude') + '…';
+}
+function aiFillModels(){
+  const sel = $('aiModelSel'), g = $('aiProvSel').value === 'gemini', list = g ? aiGModels : AI_MODELS;
+  sel.innerHTML = list.length ? list.map(([v, l]) => '<option value="' + v + '">' + l.replace(/[<>&]/g, '') + '</option>').join('') : '<option value="">(se cargan al guardar la clave)</option>';
+  sel.value = g ? aiModelG : aiModel;
+  const k = g ? aiKeyG : aiKeyC; $('aiKeyIn').value = k ? '••••••••' + k.slice(-4) : '';
+  $('aiKeyLbl').firstChild.textContent = g ? 'Clave de la API de Gemini (aistudio.google.com → Get API key). Gratis con límites; Google usa los datos para mejorar sus productos. Se guarda solo en este dispositivo.' : 'Clave de la API de Claude (console.anthropic.com → API Keys). Se paga por uso. Se guarda solo en este dispositivo y no se sube a GitHub.';
 }
 function aiOpenSettings(){
   const s = $('aiSet'); s.hidden = !s.hidden;
-  if (!s.hidden){ $('aiKeyIn').value = aiKey ? '••••••••' + aiKey.slice(-4) : ''; $('aiModelSel').value = aiModel; }
+  if (!s.hidden){ $('aiProvSel').value = aiProv; aiFillModels(); if (aiProv === 'gemini' && aiKeyG && !aiGModels.length) aiGeminiModels().then(aiFillModels); }
 }
 function aiInit(){
-  const btn = document.createElement('button'); btn.id = 'togAi'; btn.className = 'ghost tog'; btn.title = 'Hablar con Claude sobre el gráfico'; btn.textContent = 'Claude';
+  const btn = document.createElement('button'); btn.id = 'togAi'; btn.className = 'ghost tog'; btn.title = 'Hablar con el asistente (Claude o Gemini) sobre el gráfico'; btn.textContent = 'IA';
   $('togEw').after(btn);
   const p = document.createElement('div'); p.id = 'aiPanel'; p.hidden = true;
-  p.innerHTML = '<div class="aiHead"><b>Claude</b><span class="aiSp"></span><button id="aiNew" class="ghost" title="Empezar una conversación nueva">Nueva</button><button id="aiGear" class="ghost" title="Clave y modelo">⚙</button><button id="aiClose" class="ghost" title="Cerrar">✕</button></div>' +
-    '<div id="aiSet" hidden><label>Clave de la API de Claude (console.anthropic.com → API Keys). Se guarda solo en este dispositivo y no se sube a GitHub.<input id="aiKeyIn" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..."></label>' +
-    '<label>Modelo<select id="aiModelSel">' + AI_MODELS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') + '</select></label>' +
+  p.innerHTML = '<div class="aiHead"><b id="aiTitle">Claude</b><span class="aiSp"></span><button id="aiNew" class="ghost" title="Empezar una conversación nueva">Nueva</button><button id="aiGear" class="ghost" title="Clave y modelo">⚙</button><button id="aiClose" class="ghost" title="Cerrar">✕</button></div>' +
+    '<div id="aiSet" hidden><label>Asistente<select id="aiProvSel"><option value="gemini">Gemini (Google, gratis con límites)</option><option value="claude">Claude (Anthropic, pago por uso)</option></select></label>' +
+    '<label id="aiKeyLbl">Clave<input id="aiKeyIn" type="password" autocomplete="off" spellcheck="false" placeholder="Pegá tu clave"></label>' +
+    '<label>Modelo<select id="aiModelSel"></select></label>' +
     '<div class="aiRow"><button id="aiKeySave" class="primary">Guardar</button><button id="aiKeyDel" class="ghost">Borrar clave</button></div></div>' +
     '<div id="aiMsgs"></div><div class="aiIn"><textarea id="aiText" rows="2" placeholder="Escribile a Claude…"></textarea><button id="aiSendB" class="primary">Enviar</button></div>';
   document.body.appendChild(p);
@@ -5626,13 +5696,18 @@ function aiInit(){
   $('aiClose').onclick = () => { p.hidden = true; btn.setAttribute('aria-pressed', false); };
   $('aiGear').onclick = aiOpenSettings;
   $('aiNew').onclick = () => { aiChat = []; aiSaveChat(); aiRender(); };
-  $('aiKeySave').onclick = () => {
-    const v = $('aiKeyIn').value.trim();
-    if (v && !v.startsWith('••')){ aiKey = v; try { localStorage.setItem('mt.aiKey', v); } catch {} }
-    aiModel = $('aiModelSel').value; LS.set('mt.aiModel', aiModel);
-    $('aiSet').hidden = true; aiRender(); toast('Listo. Ya podés escribirle a Claude.');
+  $('aiProvSel').onchange = () => { aiFillModels(); if ($('aiProvSel').value === 'gemini' && aiKeyG && !aiGModels.length) aiGeminiModels().then(aiFillModels); };
+  $('aiKeySave').onclick = async () => {
+    const g = $('aiProvSel').value === 'gemini', v = $('aiKeyIn').value.trim();
+    aiProv = g ? 'gemini' : 'claude'; LS.set('mt.aiProv', aiProv);
+    if (v && !v.startsWith('••')){ if (g){ aiKeyG = v; try { localStorage.setItem('mt.aiKeyG', v); } catch {} } else { aiKeyC = v; try { localStorage.setItem('mt.aiKey', v); } catch {} } }
+    aiKey = g ? aiKeyG : aiKeyC;
+    if (g){ if ($('aiModelSel').value) { aiModelG = $('aiModelSel').value; LS.set('mt.aiModelG', aiModelG); } if (aiKeyG && !aiGModels.length){ await aiGeminiModels(); aiFillModels(); } }
+    else { aiModel = $('aiModelSel').value || aiModel; LS.set('mt.aiModel', aiModel); }
+    if (!aiKey) return toast('Falta la clave.');
+    $('aiSet').hidden = true; aiRender(); toast('Listo. Ya podés escribirle a ' + (g ? 'Gemini' : 'Claude') + '.');
   };
-  $('aiKeyDel').onclick = () => { aiKey = ''; try { localStorage.removeItem('mt.aiKey'); } catch {} $('aiKeyIn').value = ''; aiRender(); toast('Clave borrada de este dispositivo.'); };
+  $('aiKeyDel').onclick = () => { const g = $('aiProvSel').value === 'gemini'; if (g){ aiKeyG = ''; try { localStorage.removeItem('mt.aiKeyG'); } catch {} } else { aiKeyC = ''; try { localStorage.removeItem('mt.aiKey'); } catch {} } aiKey = aiProv === 'gemini' ? aiKeyG : aiKeyC; $('aiKeyIn').value = ''; aiRender(); toast('Clave borrada de este dispositivo.'); };
   $('aiSendB').onclick = () => { const t = $('aiText').value; $('aiText').value = ''; aiSend(t); };
   $('aiText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); $('aiSendB').click(); } e.stopPropagation(); });
   $('aiText').addEventListener('keyup', e => e.stopPropagation());
