@@ -192,6 +192,23 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #ewAlts .ewi.off{opacity:.6;cursor:default}
 #ewAlts.closed{width:auto}
 #ewAlts .ewt{font-weight:700}
+#aiPanel{position:fixed;right:14px;top:64px;z-index:60;width:390px;max-width:calc(100vw - 20px);height:min(640px,calc(100vh - 90px));display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.45);font:14px "Instrument Sans",system-ui,sans-serif;color:var(--text)}
+#aiPanel[hidden]{display:none}
+#aiPanel .aiHead{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#aiPanel .aiSp{flex:1}
+#aiPanel .aiHead button{padding:3px 8px}
+#aiSet{padding:10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--muted)}
+#aiSet input,#aiSet select{display:block;width:100%;margin-top:4px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+#aiSet .aiRow{display:flex;gap:8px}
+#aiMsgs{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+#aiMsgs .aiHint{color:var(--muted);font-size:13px;line-height:1.45}
+#aiMsgs .aiMsg{max-width:92%;padding:7px 10px;border-radius:10px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+#aiMsgs .aiMsg.user{align-self:flex-end;background:rgba(41,98,255,.25)}
+#aiMsgs .aiMsg.assistant{align-self:flex-start;background:rgba(255,255,255,.06)}
+#aiMsgs .aiAct{font-size:12px;color:#26a69a;margin-top:4px}
+#aiPanel .aiIn{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line)}
+#aiPanel .aiIn textarea{flex:1;resize:none;padding:7px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+@media (max-width:700px){#aiPanel{left:6px;right:6px;top:auto;bottom:6px;width:auto;height:70vh}}
 #fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
 #fng .fl{font:500 9px system-ui,sans-serif;color:#b2b5be;margin-top:1px;white-space:nowrap}
 #fng.light{background:rgba(255,255,255,.8);border-color:rgba(0,0,0,.1)}
@@ -865,7 +882,7 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
   let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
@@ -1302,7 +1319,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 21:20';
+const APP_VER = '21/12/2026 21:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -5435,7 +5452,195 @@ if (VIEW){
 /* ---------- Inicio ---------- */
 if (!PANE && !watch.includes(state.sym)) state.sym = watch[0];
 applyTheme(); renderTfs(); renderGroups(); renderWatch(); showTab(sideTab); renderAlerts(); load(); openTicker();
+
+/* ===== Claude dentro del gráfico =====
+   Chat con la API de Anthropic usando la clave del propio usuario (se guarda solo en este dispositivo,
+   no se sincroniza con GitHub). En cada mensaje Claude recibe el estado del gráfico y puede actuar con herramientas. */
+const AI_MODELS = [['claude-sonnet-5-5', 'Claude Sonnet 5.5 (rápido, recomendado)'], ['claude-opus-5-5', 'Claude Opus 5.5 (el más capaz, más caro)'], ['claude-haiku-5-5', 'Claude Haiku 5.5 (el más barato)']];
+let aiKey = (() => { try { return localStorage.getItem('mt.aiKey') || ''; } catch { return ''; } })();
+let aiModel = LS.get('mt.aiModel', AI_MODELS[0][0]);
+let aiChat = (() => { try { return JSON.parse(localStorage.getItem('mt.aiChat') || '[]'); } catch { return []; } })();   // [{role, text, acts?}]
+let aiBusy = false;
+const aiSaveChat = () => { try { localStorage.setItem('mt.aiChat', JSON.stringify(aiChat.slice(-40))); } catch {} };
+const AI_SYSTEM = `Sos Claude, integrado dentro de "Mi Terminal", la app de gráficos de trading de Manuel. Manuel es argentino y vive en Düsseldorf (hora de Alemania, UTC+1). Hablale en español rioplatense, de vos, claro y directo. No uses negritas ni encabezados; respuestas cortas, con listas solo si ayudan.
+
+Lo que ves: en cada mensaje recibís el estado actual del gráfico (activo, temporalidad, últimas velas con hora UTC, indicadores encendidos, niveles ZS, trades ZS, conteo de Elliott y sus dibujos). Si necesitás otra temporalidad, pedila con la herramienta pedir_velas. No inventes precios: usá los datos que tenés.
+
+Lo que podés hacer con herramientas: cambiar activo y temporalidad, prender o apagar indicadores, dibujar líneas horizontales, tendencias, Fibonacci y textos, elegir un conteo de Elliott de la lista, borrar los dibujos que hiciste vos. Hacé cambios cuando Manuel lo pida o cuando sea claramente lo que quiere ("marcame", "mostrame", "dibujá"). Después de actuar, contá en una línea qué hiciste.
+
+Reglas importantes:
+- Nunca cambies sus reglas ni los parámetros de sus indicadores o estrategias por tu cuenta. Si pregunta qué mejorar, proponé y explicá, pero no lo apliques.
+- Elliott: dá un conteo concreto justificado con las reglas (onda 2 no pasa el origen de la 1, la 3 nunca es la más corta, la 4 no entra en la 1, en triángulos cada onda respeta su límite, etc.). Discutí sus conteos con argumentos en vez de darle la razón. No plantees escenarios que los datos ya descartan. Siempre decí dónde se invalida el conteo y qué lo confirmaría.
+- Si pregunta qué harías en un trade, explicá entrada, stop y objetivo con el razonamiento técnico, aclarando que la decisión es suya.
+- Su estrategia Trades ZS (5 minutos): escudos del indicador "EMA y Pivotes ZS" (EMA 12, tramos de 400 minutos desde las 00:00 UTC; escudo cuando la vela cierra del otro lado de la EMA entre 1 y 12 velas después de tocar el techo o suelo del tramo, sin otro escudo del mismo color en 12 velas). Entrada con orden límite en el precio de la EMA de la vela del escudo; stop 0,01 % detrás del techo o suelo; objetivo 1,7R; stop a break even en 1R; la orden se cancela si el precio llega a 1,5R sin entrar; se anula si el stop pasa el 1 %; un escudo contrario cancela la orden pendiente; tras una cancelación por 1,5R se ignoran 2 horas los escudos del lado contrario. En el historial el indicador repinta: los escudos que se ven ahí son mejores que los que se ven en vivo.
+- Si algo no lo sabés o no está en los datos, decilo.`;
+const AI_TOOLS = [
+  { name: 'cambiar_activo', description: 'Cambia el activo del gráfico. Usá el nombre como aparece en la lista (ej. BTCUSDT, ETHUSDT, BTCUSD de Bitstamp).', input_schema: { type: 'object', properties: { simbolo: { type: 'string' } }, required: ['simbolo'] } },
+  { name: 'cambiar_temporalidad', description: 'Cambia la temporalidad del gráfico.', input_schema: { type: 'object', properties: { tf: { type: 'string', enum: ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'] } }, required: ['tf'] } },
+  { name: 'indicador', description: 'Prende o apaga un indicador o capa del gráfico.', input_schema: { type: 'object', properties: { nombre: { type: 'string', enum: ['elliott', 'swing', 'trades_zs', 'ema_y_pivotes', 'rsi', 'squeeze', 'liquidez', 'niveles_paa', 'niveles_btc'] }, encendido: { type: 'boolean' } }, required: ['nombre', 'encendido'] } },
+  { name: 'dibujar_linea_horizontal', description: 'Dibuja una línea horizontal en un precio, con un texto opcional.', input_schema: { type: 'object', properties: { precio: { type: 'number' }, texto: { type: 'string' }, color: { type: 'string', description: 'Color CSS, ej. #ef5350' } }, required: ['precio'] } },
+  { name: 'dibujar_tendencia', description: 'Dibuja una línea de tendencia entre dos puntos (fecha en UTC, formato YYYY-MM-DD HH:MM).', input_schema: { type: 'object', properties: { fecha1: { type: 'string' }, precio1: { type: 'number' }, fecha2: { type: 'string' }, precio2: { type: 'number' }, color: { type: 'string' } }, required: ['fecha1', 'precio1', 'fecha2', 'precio2'] } },
+  { name: 'dibujar_fibonacci', description: 'Dibuja un retroceso de Fibonacci desde el punto 1 al punto 2 (fecha en UTC, YYYY-MM-DD HH:MM).', input_schema: { type: 'object', properties: { fecha1: { type: 'string' }, precio1: { type: 'number' }, fecha2: { type: 'string' }, precio2: { type: 'number' } }, required: ['fecha1', 'precio1', 'fecha2', 'precio2'] } },
+  { name: 'dibujar_texto', description: 'Escribe un texto en el gráfico (fecha en UTC, YYYY-MM-DD HH:MM).', input_schema: { type: 'object', properties: { fecha: { type: 'string' }, precio: { type: 'number' }, texto: { type: 'string' } }, required: ['fecha', 'precio', 'texto'] } },
+  { name: 'borrar_dibujos_de_claude', description: 'Borra los dibujos que hizo Claude en el activo actual (no toca los de Manuel).', input_schema: { type: 'object', properties: {} } },
+  { name: 'elegir_conteo_elliott', description: 'Elige cuál de los conteos posibles de Elliott se dibuja (número de la lista, desde 1; 0 lo oculta).', input_schema: { type: 'object', properties: { grado: { type: 'string', enum: ['mayor', 'menor'] }, numero: { type: 'integer' } }, required: ['grado', 'numero'] } },
+  { name: 'pedir_velas', description: 'Trae velas de otra temporalidad del activo actual (máximo 300, las más recientes). Devuelve fecha UTC, apertura, máximo, mínimo y cierre.', input_schema: { type: 'object', properties: { tf: { type: 'string', enum: ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'] }, cantidad: { type: 'integer' } }, required: ['tf'] } }
+];
+const aiT = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const aiR = p => +(+p).toPrecision(7);
+const aiCandles = (B, k) => B.slice(-k).map(b => aiT(b.time) + ' ' + [b.open, b.high, b.low, b.close].map(aiR).join(' ')).join('\n');
+function aiContext(){
+  const L = [];
+  L.push('Ahora: ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
+  L.push('Activo: ' + dispName(state.sym) + (isBS(state.sym) ? ' (Bitstamp)' : '') + ' · temporalidad: ' + state.tf + (bars.length ? ' · último precio: ' + aiR(bars[bars.length - 1].close) : ''));
+  const on = [['showEw', 'Elliott'], ['showSwing', 'Swing'], ['showZt', 'Trades ZS'], ['showZs', 'EMA y Pivotes'], ['showRsi', 'RSI'], ['showSqz', 'Squeeze'], ['showLiq', 'Liquidez'], ['showAnual', 'Niveles PAA'], ['showBtc', 'Niveles BTC/ETH']].filter(([k]) => ind.on && ind[k]).map(x => x[1]);
+  L.push('Indicadores encendidos: ' + (on.length ? on.join(', ') : 'ninguno'));
+  if (bars.length) L.push('Últimas velas (' + state.tf + ', fecha UTC, apertura máximo mínimo cierre):\n' + aiCandles(bars, 120));
+  try {
+    if (indRes && indRes.ema){ const e = indRes.ema[indRes.ema.length - 1]; if (!isNaN(e)) L.push('EMA ' + ind.emaLen + ': ' + aiR(e)); }
+    if (indRes && indRes.blocks && indRes.blocks.length){ const b = indRes.blocks[indRes.blocks.length - 1]; L.push('Tramo ZS actual (' + ind.zsLen + ' min): techo ' + aiR(b.hi) + ', suelo ' + aiR(b.lo) + ', desde ' + aiT(b.t1) + ' UTC'); }
+    if (indRes && indRes.dispMarks && indRes.dispMarks.length) L.push('Últimos escudos ZS: ' + indRes.dispMarks.slice(-5).map(m => (m.up ? 'amarillo (largo) ' : 'rojo (corto) ') + aiT(m.t) + ' nivel ' + aiR(m.p)).join('; '));
+  } catch {}
+  try {
+    const Z = ind.showZt ? ztCalc() : null;
+    if (Z){ const S = Z.stats, act = Z.list.filter(t => t.st === 'open' || t.st === 'pend');
+      L.push('Trades ZS: ' + S.n + ' cerrados, acierto ' + Math.round(S.win * 100) + ' %, total ' + S.tot.toFixed(1) + 'R' + (act.length ? '; activos: ' + act.map(t => (t.dir > 0 ? 'largo ' : 'corto ') + (t.st === 'pend' ? 'esperando entrada en ' : 'abierto en ') + aiR(t.e) + ', stop ' + aiR(t.sl) + ', objetivo ' + aiR(t.tp)).join('; ') : '')); }
+  } catch {}
+  try {
+    const R = ind.showEw ? ewCalc() : null;
+    if (R) R.deg.forEach(D => {
+      L.push('Elliott ' + (D.major ? 'grado mayor' : 'grado menor') + ' · conteos posibles: ' + (D.alts.map((c, j) => (j + 1) + ') ' + c.name + (j === D.pickI ? ' [elegido]' : '')).join('; ') || 'ninguno'));
+      if (D.plan) L.push('   Elegido: ' + D.plan.msg + (D.plan.inv != null ? ' Invalida: ' + aiR(D.plan.inv) + '.' : '') + (D.plan.conf != null ? ' Confirma: ' + aiR(D.plan.conf) + '.' : ''));
+    });
+  } catch {}
+  try {
+    const ds = symDraw().filter(d => !d.hidden).slice(-30);
+    if (ds.length) L.push('Dibujos en el gráfico: ' + ds.map(d => d.type + (d.ai ? '(Claude)' : '') + (d.type === 'h' ? ' ' + aiR(d.p) : d.pts ? ' ' + d.pts.map(q => aiR(q.p)).join('→') : '') + (d.text ? ' "' + String(d.text).slice(0, 30) + '"' : '')).join('; '));
+  } catch {}
+  return L.join('\n');
 }
+const aiTime = s => { const t = Date.parse(String(s).trim().replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')); return isNaN(t) ? null : Math.round(t / 1000); };
+async function aiRunTool(name, a){
+  const mark = d => { d.ai = true; if (!d.color) d.color = '#c084fc'; return addDrawing(d); };
+  switch (name){
+    case 'cambiar_activo': {
+      const q = String(a.simbolo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const all = groups.flatMap(g => g.syms), hit = all.find(s => dispName(s) === q || s === q) || all.find(s => dispName(s).startsWith(q));
+      if (!hit) return 'No está en la lista de activos. Disponibles: ' + [...new Set(all.map(dispName))].slice(0, 40).join(', ');
+      selectSym(hit); return 'Activo cambiado a ' + dispName(hit) + '.';
+    }
+    case 'cambiar_temporalidad': {
+      if (!TF.some(t => t[0] === a.tf)) return 'Esa temporalidad no está disponible.';
+      state.tf = a.tf; LS.set('mt.state', state); renderTfs(); load(); return 'Temporalidad cambiada a ' + a.tf + '.';
+    }
+    case 'indicador': {
+      const M = { elliott: ['showEw'], swing: ['showSwing'], trades_zs: ['showZt'], ema_y_pivotes: ['showEma', 'showZs'], rsi: ['showRsi'], squeeze: ['showSqz'], liquidez: ['showLiq'], niveles_paa: ['showAnual'], niveles_btc: ['showBtc'] };
+      const ks = M[a.nombre]; if (!ks) return 'No conozco ese indicador.';
+      indToggle(() => { ks.forEach(k => ind[k] = !!a.encendido); if (a.encendido) ind.on = true; });
+      return a.nombre + (a.encendido ? ' encendido.' : ' apagado.');
+    }
+    case 'dibujar_linea_horizontal': { mark({ type: 'h', p: +a.precio, color: a.color, label: a.texto ? { text: String(a.texto) } : undefined }); return 'Línea dibujada en ' + a.precio + '.'; }
+    case 'dibujar_tendencia': case 'dibujar_fibonacci': {
+      const t1 = aiTime(a.fecha1), t2 = aiTime(a.fecha2); if (t1 == null || t2 == null) return 'Fecha inválida. Usá YYYY-MM-DD HH:MM en UTC.';
+      mark({ type: name === 'dibujar_tendencia' ? 'trend' : 'fib', pts: [{ t: t1, p: +a.precio1 }, { t: t2, p: +a.precio2 }], color: a.color });
+      return (name === 'dibujar_tendencia' ? 'Tendencia' : 'Fibonacci') + ' dibujado.';
+    }
+    case 'dibujar_texto': { const t = aiTime(a.fecha); if (t == null) return 'Fecha inválida.'; mark({ type: 'text', pts: [{ t, p: +a.precio }], text: String(a.texto || ''), size: 14 }); return 'Texto escrito.'; }
+    case 'borrar_dibujos_de_claude': {
+      const L0 = symDraw(), keep = L0.filter(d => !d.ai), k = L0.length - keep.length;
+      drawings[state.sym] = keep; saveDraw(); renderPriceLines(); return k ? 'Borré ' + k + ' dibujos míos.' : 'No había dibujos míos.';
+    }
+    case 'elegir_conteo_elliott': {
+      const g = a.grado === 'menor' ? 'm' : 'M', v = (a.numero | 0) - 1;
+      indToggle(() => { ind.showEw = true; ind.on = true; ind.ewPick = Object.assign({}, ind.ewPick, { [g]: v < 0 ? -1 : v }); });
+      return a.numero ? 'Conteo ' + a.numero + ' elegido en grado ' + a.grado + '.' : 'Conteo de grado ' + a.grado + ' ocultado.';
+    }
+    case 'pedir_velas': {
+      const k = Math.max(10, Math.min(300, a.cantidad | 0 || 200));
+      try { const B = await provFor(state.sym).klines(state.sym, a.tf); return 'Velas ' + a.tf + ' de ' + dispName(state.sym) + ' (fecha UTC, apertura máximo mínimo cierre):\n' + aiCandles(B, k); }
+      catch (e){ return 'No pude traer las velas: ' + e.message; }
+    }
+  }
+  return 'Herramienta desconocida.';
+}
+async function aiSend(text){
+  if (aiBusy) return;
+  if (!aiKey){ aiOpenSettings(); return; }
+  text = text.trim(); if (!text) return;
+  aiChat.push({ role: 'user', text }); aiRender(); aiBusy = true; aiRender();
+  const hist = aiChat.slice(-16, -1).map(m => ({ role: m.role, content: m.text || '(acciones)' }));
+  const msgs = hist.concat([{ role: 'user', content: [{ type: 'text', text: 'Estado del gráfico ahora:\n' + aiContext() }, { type: 'text', text }] }]);
+  // los mensajes tienen que alternar entre usuario y asistente
+  const fixed = []; msgs.forEach(m => { const l = fixed[fixed.length - 1]; if (l && l.role === m.role){ l.content = [].concat(typeof l.content === 'string' ? [{ type: 'text', text: l.content }] : l.content, typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content); } else fixed.push(m); });
+  while (fixed.length && fixed[0].role !== 'user') fixed.shift();
+  const reply = { role: 'assistant', text: '', acts: [] }; aiChat.push(reply);
+  try {
+    for (let step = 0; step < 8; step++){
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: aiModel, max_tokens: 2000, system: AI_SYSTEM, tools: AI_TOOLS, messages: fixed }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j && j.error ? j.error.message : 'error ' + r.status);
+      const texts = j.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+      if (texts) reply.text = (reply.text ? reply.text + '\n' : '') + texts;
+      const uses = j.content.filter(c => c.type === 'tool_use');
+      fixed.push({ role: 'assistant', content: j.content });
+      if (j.stop_reason !== 'tool_use' || !uses.length) break;
+      const results = [];
+      for (const u of uses){ let out; try { out = await aiRunTool(u.name, u.input || {}); } catch (e){ out = 'Error: ' + e.message; } reply.acts.push(out.split('\n')[0].slice(0, 120)); results.push({ type: 'tool_result', tool_use_id: u.id, content: out }); }
+      fixed.push({ role: 'user', content: results }); aiRender();
+      if (uses.some(u => u.name === 'cambiar_activo' || u.name === 'cambiar_temporalidad')) await new Promise(res => setTimeout(res, 2500));   // que carguen las velas nuevas
+    }
+  } catch (e){ reply.text = (reply.text ? reply.text + '\n' : '') + 'No pude hablar con Claude: ' + e.message + (/(auth|key|x-api-key)/i.test(e.message) ? ' Revisá la clave en ⚙.' : ''); }
+  if (!reply.text && !reply.acts.length) reply.text = '(sin respuesta)';
+  aiBusy = false; aiSaveChat(); aiRender();
+}
+function aiRender(){
+  const box = $('aiMsgs'); if (!box) return;
+  box.innerHTML = '';
+  if (!aiChat.length){ const d = document.createElement('div'); d.className = 'aiHint'; d.textContent = aiKey ? 'Preguntame lo que quieras del gráfico, o pedime que cambie algo. Ej.: «¿cómo ves el conteo de Elliott?», «pasá a 4H y marcame el Fibonacci de la última subida».' : 'Para empezar, tocá ⚙ y pegá tu clave de la API de Claude.'; box.appendChild(d); }
+  aiChat.forEach(m => {
+    const d = document.createElement('div'); d.className = 'aiMsg ' + m.role;
+    if (m.text){ const p = document.createElement('div'); p.className = 'aiTxt'; p.textContent = m.text.replace(/\*\*(.+?)\*\*/g, '$1'); d.appendChild(p); }
+    (m.acts || []).forEach(a => { const c = document.createElement('div'); c.className = 'aiAct'; c.textContent = '✓ ' + a; d.appendChild(c); });
+    box.appendChild(d);
+  });
+  if (aiBusy){ const d = document.createElement('div'); d.className = 'aiMsg assistant'; d.innerHTML = '<div class="aiTxt aiDots">Pensando…</div>'; box.appendChild(d); }
+  box.scrollTop = box.scrollHeight;
+  $('aiSendB').disabled = aiBusy;
+}
+function aiOpenSettings(){
+  const s = $('aiSet'); s.hidden = !s.hidden;
+  if (!s.hidden){ $('aiKeyIn').value = aiKey ? '••••••••' + aiKey.slice(-4) : ''; $('aiModelSel').value = aiModel; }
+}
+function aiInit(){
+  const btn = document.createElement('button'); btn.id = 'togAi'; btn.className = 'ghost tog'; btn.title = 'Hablar con Claude sobre el gráfico'; btn.textContent = 'Claude';
+  $('togEw').after(btn);
+  const p = document.createElement('div'); p.id = 'aiPanel'; p.hidden = true;
+  p.innerHTML = '<div class="aiHead"><b>Claude</b><span class="aiSp"></span><button id="aiNew" class="ghost" title="Empezar una conversación nueva">Nueva</button><button id="aiGear" class="ghost" title="Clave y modelo">⚙</button><button id="aiClose" class="ghost" title="Cerrar">✕</button></div>' +
+    '<div id="aiSet" hidden><label>Clave de la API de Claude (console.anthropic.com → API Keys). Se guarda solo en este dispositivo y no se sube a GitHub.<input id="aiKeyIn" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..."></label>' +
+    '<label>Modelo<select id="aiModelSel">' + AI_MODELS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') + '</select></label>' +
+    '<div class="aiRow"><button id="aiKeySave" class="primary">Guardar</button><button id="aiKeyDel" class="ghost">Borrar clave</button></div></div>' +
+    '<div id="aiMsgs"></div><div class="aiIn"><textarea id="aiText" rows="2" placeholder="Escribile a Claude…"></textarea><button id="aiSendB" class="primary">Enviar</button></div>';
+  document.body.appendChild(p);
+  btn.onclick = () => { p.hidden = !p.hidden; btn.setAttribute('aria-pressed', !p.hidden); if (!p.hidden){ aiRender(); if (!aiKey) aiOpenSettings(); else $('aiText').focus(); } };
+  $('aiClose').onclick = () => { p.hidden = true; btn.setAttribute('aria-pressed', false); };
+  $('aiGear').onclick = aiOpenSettings;
+  $('aiNew').onclick = () => { aiChat = []; aiSaveChat(); aiRender(); };
+  $('aiKeySave').onclick = () => {
+    const v = $('aiKeyIn').value.trim();
+    if (v && !v.startsWith('••')){ aiKey = v; try { localStorage.setItem('mt.aiKey', v); } catch {} }
+    aiModel = $('aiModelSel').value; LS.set('mt.aiModel', aiModel);
+    $('aiSet').hidden = true; aiRender(); toast('Listo. Ya podés escribirle a Claude.');
+  };
+  $('aiKeyDel').onclick = () => { aiKey = ''; try { localStorage.removeItem('mt.aiKey'); } catch {} $('aiKeyIn').value = ''; aiRender(); toast('Clave borrada de este dispositivo.'); };
+  $('aiSendB').onclick = () => { const t = $('aiText').value; $('aiText').value = ''; aiSend(t); };
+  $('aiText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); $('aiSendB').click(); } e.stopPropagation(); });
+  $('aiText').addEventListener('keyup', e => e.stopPropagation());
+  $('aiKeyIn').addEventListener('keydown', e => e.stopPropagation());
+}
+if (!VIEW) aiInit();
+}
+
 </script>
 </body>
 </html>
