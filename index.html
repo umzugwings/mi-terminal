@@ -192,6 +192,7 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #ewAlts .ewi.off{opacity:.6;cursor:default}
 #ewAlts.closed{width:auto}
 #ewAlts .ewt{font-weight:700}
+#ewAlts .ewx{color:var(--muted);font-weight:500}
 #aiPanel{position:fixed;right:14px;top:64px;z-index:60;width:390px;max-width:calc(100vw - 20px);height:min(640px,calc(100vh - 90px));display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.45);font:14px "Instrument Sans",system-ui,sans-serif;color:var(--text)}
 #aiPanel[hidden]{display:none}
 #aiPanel .aiHead{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -1319,7 +1320,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 22:15';
+const APP_VER = '21/12/2026 23:05';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3817,9 +3818,9 @@ function ewTriangleFig(pts){
   const { v, L } = ewLegs(pts);
   for (let k = 1; k < 6; k++) if (Math.sign(v[k] - v[k - 1]) !== (k % 2 ? 1 : -1)) return null;
   const [a, b, c, d, e] = L;
-  for (let k = 1; k < 5; k++) if (L[k] < 0.5 * L[k - 1]) return null;                  // cada tramo retrocede al menos la mitad del anterior
+  for (let k = 1; k < 5; k++) if (L[k] < 0.382 * L[k - 1]) return null;                // cada onda retrocede al menos el 38,2 % de la anterior
   let sub = null;
-  if (c < a && e < c && d < b) sub = b > a ? 'corrido' : 'contractivo';
+  if (c < a * 1.02 && e < c * 1.02 && d < b * 1.02) sub = b > a ? 'corrido' : 'contractivo';
   else if (c > a && e > c && d > b && b > a) sub = 'expansivo';
   if (!sub) return null;
   if (Math.abs(v[5] - v[0]) > (sub === 'expansivo' ? e : a)) return null;               // un triángulo va de costado
@@ -3856,11 +3857,47 @@ const EW_FIGS = [[5, [ewImpulseFig, 1.3], [ewDiagonalFig, 1.1], [ewTriangleFig, 
 // Cobertura de todo el historial: cada tramo tiene que quedar dentro de una figura.
 // Un tramo suelto (sin figura) solo se acepta con una penalidad grande y se marca con "?".
 const EW_GAP = -6;
+// Una onda puede tener subondas adentro: va del giro i al j si todos los giros intermedios quedan dentro de su rango
+function ewCleanLeg(P, i, j){
+  if ((j - i) % 2 !== 1 || P[i].hi === P[j].hi) return false;
+  const lo = Math.min(P[i].p, P[j].p), hi = Math.max(P[i].p, P[j].p);
+  for (let k = i + 1; k < j; k++) if (P[k].p <= lo || P[k].p >= hi) return false;
+  return true;
+}
+// Caminos de "ondas con subondas" desde i0: devuelve listas de índices [i0, i1, ...] con hasta maxLegs ondas
+function ewLegPaths(P, i0, maxLegs, span, endAt){
+  const out = [], n = P.length;
+  const go = path => {
+    const i = path[path.length - 1], legs = path.length - 1;
+    if (endAt != null ? i === endAt && legs >= 3 : legs === maxLegs) out.push(path.slice());
+    if (legs >= maxLegs || (endAt != null && i >= endAt)) return;
+    for (let j = i + 1; j <= Math.min(n - 1, i + span); j += 2) if (ewCleanLeg(P, i, j)){ path.push(j); go(path); path.pop(); }
+  };
+  go([i0]); return out;
+}
+// Triángulos cuyas ondas pueden tener subondas (los que el conteo simple no ve)
+function ewTriMulti(P){
+  const res = new Map(), n = P.length;
+  for (let i0 = 0; i0 < n - 5; i0++){
+    for (const path of ewLegPaths(P, i0, 5, 7)){
+      if (path[5] - path[0] === 5) continue;               // ese ya lo ve el conteo simple
+      const pts = path.map(k => P[k]), f = ewTriangleFig(pts); if (!f) continue;
+      const j = path[5], arr = res.get(j) || []; arr.push({ i: i0, f: Object.assign({}, f, { sel: path }), pts }); res.set(j, arr);
+    }
+  }
+  return res;
+}
 function ewDP(P){
   const n = P.length, best = new Array(n).fill(-Infinity), from = new Array(n).fill(null); if (!n) return { best, from };
   best[0] = 0;
+  const tri = ewTriMulti(P);
   for (let j = 1; j < n; j++){
     if (best[j - 1] + EW_GAP > best[j]){ best[j] = best[j - 1] + EW_GAP; from[j] = { i: j - 1, f: null }; }
+    for (const T of tri.get(j) || []){
+      if (best[T.i] === -Infinity) continue;
+      const val = best[T.i] + (j - T.i) * 1.08 * (1 + T.f.q);
+      if (val > best[j]){ best[j] = val; from[j] = { i: T.i, f: T.f }; }
+    }
     for (const [len, ...cands] of EW_FIGS){
       const i = j - len; if (i < 0 || best[i] === -Infinity) continue;
       const pts = P.slice(i, j + 1);
@@ -3875,7 +3912,7 @@ function ewDP(P){
 }
 function ewBack(P, dp, j){
   const out = [];
-  while (j > 0 && dp.from[j]){ const s = dp.from[j]; out.push(s.f ? { i0: s.i, i1: j, f: s.f, pts: P.slice(s.i, j + 1) } : { gap: true, i0: s.i, i1: j, pts: P.slice(s.i, j + 1) }); j = s.i; }
+  while (j > 0 && dp.from[j]){ const s = dp.from[j]; out.push(s.f ? { i0: s.i, i1: j, f: s.f, pts: s.f.sel ? s.f.sel.map(k => P[k]) : P.slice(s.i, j + 1) } : { gap: true, i0: s.i, i1: j, pts: P.slice(s.i, j + 1) }); j = s.i; }
   return out.reverse();
 }
 function ewHistory(P){ const dp = ewDP(P); return ewBack(P, dp, P.length - 1); }
@@ -3887,7 +3924,7 @@ function ewCands(P){
   const n = P.length, out = [], fp = p => fmtPrice(p);
   if (n < 3) return out;
   const lastProv = !!P[n - 1].prov;
-  const add = (c) => { if (!out.some(o => o.name === c.name)) out.push(c); };
+  const add = (c) => { if (!out.some(o => o.name === c.name && o.s === c.s)) out.push(c); };
   // 1) impulso (parcial o completo) + A-B-C opcional
   for (let s = Math.max(0, n - 10); s <= n - 2; s++){
     const d = P[s].hi ? -1 : 1, rest = n - s;
@@ -3908,13 +3945,15 @@ function ewCands(P){
     }
   }
   // 2) triángulo al final (a-b-c, a-b-c-d en formación o a-b-c-d-e completo)
-  for (let legs = 3; legs <= 5; legs++){
-    const s = n - 1 - legs; if (s < 0) continue;
-    const pts = P.slice(s), { v, L } = ewLegs(pts);
-    let ok = true; for (let k = 1; k < L.length; k++) if (L[k] < 0.5 * L[k - 1] || L[k] > 1.9 * L[k - 1]) ok = false;
+  const triPaths = [];
+  for (let s0 = Math.max(0, n - 30); s0 <= n - 4; s0++) for (const path of ewLegPaths(P, s0, 5, 7, n - 1)) triPaths.push(path);
+  for (const path of triPaths){
+    const legs = path.length - 1, s = path[0];
+    const pts = path.map(k => P[k]), { v, L } = ewLegs(pts);
+    let ok = true; for (let k = 1; k < L.length; k++) if (L[k] < 0.382 * L[k - 1] || L[k] > 1.9 * L[k - 1]) ok = false;
     if (!ok) continue;
     let sub = null;
-    if (L[2] < L[0] && (legs < 4 || L[3] < L[1]) && (legs < 5 || L[4] < L[2])) sub = 'contractivo';
+    if (L[2] < L[0] * 1.02 && (legs < 4 || L[3] < L[1] * 1.02) && (legs < 5 || L[4] < L[2] * 1.02)) sub = 'contractivo';
     else if (L[2] > L[0] && L[1] > L[0] && (legs < 4 || L[3] > L[1]) && (legs < 5 || L[4] > L[2])) sub = 'expansivo';
     if (!sub) continue;
     if (Math.abs(v[legs] - v[0]) > L[0] * 1.1) continue;
@@ -3940,7 +3979,10 @@ function ewCands(P){
     if (inv != null) Lv(inv, 'Invalida', 'inv'); if (conf != null) Lv(conf, 'Confirma si rompe', 'conf');
     const name = 'Triángulo ' + sub + ' ' + lab.join('-').toLowerCase() + (legs < 5 ? ' (en formación)' : '');
     const lines = legs >= 4 ? [[1, 3], [2, 4]] : [];
-    add({ name, pts, labels: lab, lines, plan: { msg, lv, inv, conf }, start: pts[0].i, s, w: 1.05, q: 0.5, partial: legs < 5 || lastProv });
+    let dev = 0; for (let k = 1; k < L.length; k++) dev += ewNear(L[k] / L[k - 1], [0.618, 0.786]);
+    const q = Math.max(0.1, 0.75 - dev / (L.length - 1));
+    const nm = name + (path[legs] - path[0] > legs ? ' · ondas con subondas' : '');
+    add({ name: nm, pts, labels: lab, lines, plan: { msg, lv, inv, conf }, start: pts[0].i, s, w: 1.08, q, partial: legs < 5 || lastProv, cover: path[legs] - path[0] });
   }
   // 3) zigzag o plana al final (completa) y zigzag con A y B (falta la C)
   if (n >= 4){
@@ -3993,7 +4035,7 @@ function ewRenderList(R){
   let el = $('ewAlts');
   if (!el){ el = document.createElement('div'); el.id = 'ewAlts'; $('overlay').parentNode.appendChild(el); }
   if (!ind.on || !ind.showEw || !ind.ewList || !R){ el.hidden = true; return; }
-  const key = R.key + '|' + JSON.stringify(ind.ewPick || {}) + '|' + ind.ewShowMinor;
+  const key = R.key + '|' + JSON.stringify(ind.ewPick || {}) + '|' + ind.ewShowMinor + '|' + symDraw().filter(d => d.ewAuto).length;
   if (el.dataset.k === key){ el.hidden = false; return; }
   el.dataset.k = key; el.hidden = false; el.innerHTML = '';
   R.deg.forEach((D, k) => {
@@ -4010,7 +4052,71 @@ function ewRenderList(R){
     const hb = document.createElement('button'); hb.className = 'ewi' + (D.pickI === -1 ? ' on' : ''); hb.textContent = 'Ninguno (ocultar)';
     hb.onclick = () => indToggle(() => { ind.ewPick = Object.assign({}, ind.ewPick, { [D.major ? 'M' : 'm']: -1 }); });
     el.appendChild(hb);
+    const deg = D.major ? 'M' : 'm', mine = symDraw().some(d => d.ewAuto === deg);
+    if (D.cur){ const eb = document.createElement('button'); eb.className = 'ewi ewx'; eb.textContent = '✎ Pasar este conteo a dibujo para editarlo'; eb.title = 'Las figuras visibles y la onda en curso quedan como dibujos tuyos: mové los puntos, cambiá etiquetas (doble clic en un punto) y el programa revisa las reglas.'; eb.onclick = () => ewToDrawings(D); el.appendChild(eb); }
+    if (mine){ const cb = document.createElement('button'); cb.className = 'ewi ewx'; cb.textContent = '↺ Borrar mi versión y volver al automático'; cb.onclick = () => ewClearDrawings(deg); el.appendChild(cb); }
   });
+}
+
+// ===== Conteo editable: el conteo automático pasa a dibujos (rutas con etiquetas) que Manuel puede mover y corregir =====
+const EW_GLYPH = { '①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5', 'Ⓐ': 'A', 'Ⓑ': 'B', 'Ⓒ': 'C', 'Ⓓ': 'D', 'Ⓔ': 'E', 'Ⓦ': 'W', 'Ⓧ': 'X', 'Ⓨ': 'Y', 'Ⓩ': 'Z' };
+const ewCanon = t => { t = String(t || '').trim().replace(/[()?¿]/g, ''); if (EW_GLYPH[t]) return EW_GLYPH[t]; return /^[a-ewxyz]$/.test(t) ? t.toUpperCase() : t.toUpperCase(); };
+function ewToDrawings(D){
+  const deg = D.major ? 'M' : 'm', col = D.major ? ind.ewColM : ind.ewColm, S = D.major ? { num: '①②③④⑤', let: 'ⒶⒷⒸⒹⒺ', W: 'Ⓦ', X: 'Ⓧ', Y: 'Ⓨ', Z: 'Ⓩ' } : { num: '12345', let: 'abcde', W: 'w', X: 'x', Y: 'y', Z: 'z' };
+  const g = lb => /[1-5]/.test(lb) ? S.num[+lb - 1] : 'ABCDE'.includes(lb) ? S.let['ABCDE'.indexOf(lb)] : S[lb] || lb;
+  let vr = null; try { vr = ts.getVisibleLogicalRange(); } catch {}
+  const from = vr ? Math.floor(vr.from) - 50 : 0, figs = [];
+  for (const F of D.H || []){
+    if (F.pts[F.pts.length - 1].i < from) continue;
+    if (F.gap){ figs.push({ pts: F.pts, labels: ['?'] }); continue; }
+    const t = F.f.t, n = F.pts.length - 1;
+    let labels;
+    if (t === 'imp' || t === 'diag') labels = ['1', '2', '3', '4', '5'];
+    else if (t === 'tri') labels = ['A', 'B', 'C', 'D', 'E'];
+    else if (t === 'zz' || t === 'flat') labels = ['A', 'B', 'C'];
+    else { labels = []; const names = F.f.parts.length === 5 ? ['W', 'X', 'Y', 'X', 'Z'] : ['W', 'X', 'Y']; F.f.parts.forEach((len, k) => { for (let m = 1; m < len; m++) labels.push('·' + 'abcde'[m - 1]); labels.push(names[k]); }); }
+    figs.push({ pts: F.pts, labels: labels.slice(0, n), name: F.f.name });
+  }
+  if (D.cur) figs.push({ pts: D.cur.pts, labels: D.cur.labels, name: D.cur.name });
+  let k = 0;
+  for (const F of figs){
+    const d = { id: uid(), type: 'path', pts: F.pts.map(pt => ({ t: bars[Math.min(pt.i, bars.length - 1)].time, p: pt.p })), color: col, w: D.major ? 2 : 1.2,
+      nodeText: [''].concat(F.labels.map(lb => lb[0] === '·' ? lb.slice(1) : g(lb))), ewAuto: deg, ewName: F.name || '' };
+    symDraw().push(d); k++;
+  }
+  indToggle(() => { ind.ewPick = Object.assign({}, ind.ewPick, { [deg]: -1 }); });
+  saveDraw(); renderPriceLines();
+  toast('Pasé ' + k + (k === 1 ? ' figura' : ' figuras') + ' del grado ' + (D.major ? 'mayor' : 'menor') + ' a dibujos. Tocá una para mover sus puntos o cambiar sus etiquetas.');
+}
+function ewClearDrawings(deg){
+  const L0 = symDraw(), keep = L0.filter(d => d.ewAuto !== deg);
+  drawings[state.sym] = keep; saveDraw(); renderPriceLines();
+  indToggle(() => { const p = Object.assign({}, ind.ewPick); delete p[deg]; ind.ewPick = p; });
+}
+// Revisa las reglas de Elliott en un conteo dibujado (etiquetas de los puntos de una ruta)
+function ewCheck(pts, tx){
+  const L = tx.map(ewCanon), msg = [], P = pts.map(q => q.p), find = seq => { for (let k = 1; k + seq.length - 1 < L.length; k++) if (seq.every((c, m) => L[k + m] === c)) return k; return -1; };
+  let k = find(['1', '2', '3', '4', '5']); if (k < 0) k = find(['1', '2', '3', '4']); if (k < 0) k = find(['1', '2', '3']);
+  if (k >= 1){
+    const o = k - 1, d = Math.sign(P[o + 1] - P[o]) || 1, v = i => d * P[i], has = m => o + m < P.length;
+    if (has(2) && v(o + 2) <= v(o)) msg.push('la onda 2 pasa el origen de la 1');
+    if (has(3) && v(o + 3) <= v(o + 1)) msg.push('la onda 3 no pasa el final de la 1');
+    if (has(4) && v(o + 4) <= v(o + 1)) msg.push('la onda 4 entra en la zona de la onda 1 (solo vale en una diagonal)');
+    if (has(5)){ const w1 = v(o + 1) - v(o), w3 = v(o + 3) - v(o + 2), w5 = v(o + 5) - v(o + 4); if (w3 < w1 && w3 < w5) msg.push('la onda 3 es la más corta'); if (v(o + 5) <= v(o + 3)) msg.push('la onda 5 no pasa la 3 (quinta truncada, poco común)'); }
+  }
+  k = find(['A', 'B', 'C', 'D', 'E']); if (k < 0) k = find(['A', 'B', 'C', 'D']);
+  if (k >= 1){
+    const o = k - 1, Lg = []; for (let m = 0; m + o + 1 < P.length && m < 5; m++) Lg.push(Math.abs(P[o + m + 1] - P[o + m]));
+    const con = (Lg[2] == null || Lg[2] < Lg[0]) && (Lg[3] == null || Lg[3] < Lg[1]) && (Lg[4] == null || Lg[4] < Lg[2]);
+    const exp = (Lg[2] == null || Lg[2] > Lg[0]) && (Lg[3] == null || Lg[3] > Lg[1]) && (Lg[4] == null || Lg[4] > Lg[2]);
+    if (Lg.length >= 4 && !con && !exp) msg.push('en un triángulo las ondas tienen que irse achicando (contractivo) o agrandando (expansivo)');
+  } else {
+    k = find(['A', 'B', 'C']);
+    if (k >= 1){ const o = k - 1, d = Math.sign(P[o + 1] - P[o]) || 1, v = i => d * P[i];
+      if (v(o + 2) <= v(o)) msg.push('la B pasa el origen de la A: no es un zigzag (puede ser una plana expandida)');
+      if (v(o + 3) <= v(o + 1)) msg.push('la C no pasa el final de la A (plana corrida o C truncada)'); }
+  }
+  return msg;
 }
 
 function ewCalc(){
@@ -4023,7 +4129,7 @@ function ewCalc(){
     const P = ewZigzag(atr, m), dp = ewDP(P);
     // cada conteo posible = todo el historial explicado hasta donde empieza + la figura en curso
     let alts = ewCands(P).map(c => {
-      const legs = c.pts.length - 1, base = dp.best[c.s];
+      const legs = c.cover || (c.pts.length - 1), base = dp.best[c.s];
       return Object.assign(c, { total: base === -Infinity || base == null ? -Infinity : base + legs * c.w * (1 + c.q) * (c.partial ? 0.9 : 1) });
     }).filter(c => c.total > -Infinity).sort((x, y) => y.total - x.total).slice(0, 10);
     if (alts.length){ const T = 2, mx = alts[0].total, e = alts.map(c => Math.exp((c.total - mx) / T)), sum = e.reduce((u, v) => u + v, 0); alts.forEach((c, j) => c.prob = e[j] / sum); }
@@ -4124,6 +4230,15 @@ function ewDraw(pw){
         ctx.fillStyle = c; ctx.globalAlpha = D.major ? 1 : 0.8; ctx.fillRect(xx, y - 8, tw, 16); ctx.fillStyle = '#fff'; ctx.fillText(t, xx + 4, y); ctx.globalAlpha = 1;
       }
     }
+  }
+  // reglas revisadas en los conteos dibujados a mano (rutas con etiquetas de Elliott)
+  for (const d of symDraw()){
+    if (d.type !== 'path' || d.hidden || !d.nodeText || !d.nodeText.some(t => /^[1-5ⒶⒷⒸⒹⒺ①②③④⑤ABCDEabcde]$/.test(String(t).trim()))) continue;
+    const bad = ewCheck(d.pts, d.nodeText.slice(0, d.pts.length).concat(new Array(Math.max(0, d.pts.length - d.nodeText.length)).fill('')));
+    const last = d.pts[d.pts.length - 1], x = timeToX(last.t), y = Y(last.p); if (x == null || y == null) continue;
+    ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const t = bad.length ? '⚠ ' + bad.join(' · ') : '✓ cumple las reglas', tw = ctx.measureText(t).width + 8, xx = Math.min(x + 8, pw - tw - 2), yy = y + (d.pts.length > 1 && last.p < d.pts[d.pts.length - 2].p ? 18 : -18);
+    ctx.globalAlpha = 0.9; ctx.fillStyle = bad.length ? '#ef5350' : '#26a69a'; ctx.fillRect(xx, yy - 8, tw, 16); ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.fillText(t, xx + 4, yy);
   }
   // resumen arriba a la derecha
   if (ind.ewBox){
@@ -5532,7 +5647,7 @@ function aiContext(){
   } catch {}
   try {
     const ds = symDraw().filter(d => !d.hidden).slice(-30);
-    if (ds.length) L.push('Dibujos en el gráfico: ' + ds.map(d => d.type + (d.ai ? '(Claude)' : '') + (d.type === 'h' ? ' ' + aiR(d.p) : d.pts ? ' ' + d.pts.map(q => aiR(q.p)).join('→') : '') + (d.text ? ' "' + String(d.text).slice(0, 30) + '"' : '')).join('; '));
+    if (ds.length) L.push('Dibujos en el gráfico: ' + ds.map(d => d.type + (d.ai ? '(Claude)' : '') + (d.type === 'h' ? ' ' + aiR(d.p) : d.pts ? ' ' + d.pts.map(q => aiR(q.p)).join('→') : '') + (d.text ? ' "' + String(d.text).slice(0, 30) + '"' : '') + (d.nodeText && d.nodeText.some(Boolean) ? ' etiquetas ' + d.pts.map((q, k) => (d.nodeText[k] || '·') + '@' + aiR(q.p)).join(' ') : '') + (d.ewAuto ? ' (conteo de Elliott editable)' : '')).join('; '));
   } catch {}
   return L.join('\n');
 }
