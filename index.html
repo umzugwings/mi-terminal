@@ -1320,7 +1320,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 23:30';
+const APP_VER = '21/12/2026 23:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3821,7 +3821,7 @@ function ewTriangleFig(pts){
   for (let k = 1; k < 5; k++) if (L[k] < 0.382 * L[k - 1]) return null;                // cada onda retrocede al menos el 38,2 % de la anterior
   let sub = null;
   if (c < a * 1.02 && e < c * 1.02 && d < b * 1.02) sub = b > a ? 'corrido' : 'contractivo';
-  else if (c > a && e > c && d > b && b > a) sub = 'expansivo';
+  // los triángulos expansivos no se usan en el conteo automático (pedido de Manuel)
   if (!sub) return null;
   if (Math.abs(v[5] - v[0]) > (sub === 'expansivo' ? e : a)) return null;               // un triángulo va de costado
   if (sub === 'contractivo' && (Math.abs(v[1] - v[3]) < 0.1 * a || Math.abs(v[2] - v[4]) < 0.1 * a)) sub = 'de barrera';
@@ -3976,7 +3976,6 @@ function ewCands(P){
     if (!ok) continue;
     let sub = null;
     if (L[2] < L[0] * 1.02 && (legs < 4 || L[3] < L[1] * 1.02) && (legs < 5 || L[4] < L[2] * 1.02)) sub = 'contractivo';
-    else if (L[2] > L[0] && L[1] > L[0] && (legs < 4 || L[3] > L[1]) && (legs < 5 || L[4] > L[2])) sub = 'expansivo';
     if (!sub) continue;
     if (Math.abs(v[legs] - v[0]) > L[0] * 1.1) continue;
     const d0 = Math.sign(pts[1].p - pts[0].p), thrust = -d0, A = L[0];   // el empuje sale para el lado contrario a la onda a
