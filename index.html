@@ -184,6 +184,14 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #lvPop label span{flex:1}#lvPop label small{color:var(--muted);font-variant-numeric:tabular-nums}#lvPop .lvSep{font-size:11px;color:var(--muted);padding:6px 4px 2px;text-transform:uppercase;letter-spacing:.04em}
 #fng{position:absolute;left:8px;bottom:34px;z-index:6;width:84px;padding:4px 4px 3px;border-radius:8px;background:rgba(19,23,34,.72);border:1px solid rgba(255,255,255,.08);text-align:center;cursor:pointer;user-select:none;line-height:1}
 #fng svg{display:block;width:76px;height:42px;margin:0 auto}
+#ewAlts{position:absolute;z-index:6;width:300px;max-height:45%;overflow:auto;padding:6px;border-radius:8px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:2px;font:600 11.5px "Instrument Sans",system-ui,sans-serif}
+#ewAlts .ewh{font-size:11px;margin:4px 2px 2px}
+#ewAlts .ewi{text-align:left;background:none;border:1px solid transparent;color:var(--text);padding:3px 6px;border-radius:5px;cursor:pointer;font:inherit}
+#ewAlts .ewi:hover{background:rgba(255,255,255,.05)}
+#ewAlts .ewi.on{border-color:var(--line);background:rgba(255,255,255,.09)}
+#ewAlts .ewi.off{opacity:.6;cursor:default}
+#ewAlts.closed{width:auto}
+#ewAlts .ewt{font-weight:700}
 #fng .fv{font:700 15px system-ui,sans-serif;fill:#fff}
 #fng .fl{font:500 9px system-ui,sans-serif;color:#b2b5be;margin-top:1px;white-space:nowrap}
 #fng.light{background:rgba(255,255,255,.8);border-color:rgba(0,0,0,.1)}
@@ -1294,7 +1302,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '21/12/2026 18:45';
+const APP_VER = '21/12/2026 21:20';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3276,6 +3284,9 @@ const IND_SCHEMA = [
     ['ewMajor', 'num', 6, 'Grado mayor: tamaño mínimo de una onda (veces el ATR de 14 velas)', 1, 30, 0.5],
     ['ewMinor', 'num', 2.5, 'Grado menor: tamaño mínimo de una onda (veces el ATR de 14 velas)', 0.5, 15, 0.5],
     ['ewShowMinor', 'bool', true, 'Mostrar también el grado menor (1-2-3-4-5 y a-b-c)'],
+    ['ewHist', 'bool', true, 'Contar figuras en todo el historial (impulsos, diagonales, zigzags, planas, triángulos, W-X-Y, W-X-Y-X-Z)'],
+    ['ewNames', 'bool', true, 'Mostrar el nombre de cada figura'],
+    ['ewList', 'bool', true, 'Mostrar la lista de conteos posibles para elegir con un clic'],
     ['ewProj', 'bool', true, 'Dibujar objetivos, invalidación y confirmación de la onda en curso'],
     ['ewProjMajorOnly', 'bool', true, 'Objetivos solo del grado mayor'],
     ['ewBox', 'bool', true, 'Mostrar el resumen del conteo arriba a la derecha'],
@@ -3730,23 +3741,274 @@ function ewPlanNow(C){
   if (P.conf != null && (close - P.conf) * (P.conf - ref) > 0){ P.lv = P.lv.filter(l => l.kind !== 'conf'); P.conf = null; }
   return P;
 }
+// ===== Elliott: figuras en todo el historial =====
+// Sobre los giros de cada grado busca, con programación dinámica, la combinación de figuras que mejor explica
+// todos los tramos: impulso (con onda extendida), diagonal (inicial o final, contractiva o expansiva),
+// zigzag, plana (regular, expandida o corrida), triángulo (contractivo, expansivo, de barrera o corrido),
+// doble y triple combinación (W-X-Y y W-X-Y-X-Z, con Y o Z en triángulo). Cada figura tiene que cumplir sus reglas.
+function ewLegs(pts){ const d = Math.sign(pts[1].p - pts[0].p) || 1; const v = pts.map(x => d * x.p); return { d, v, L: v.slice(1).map((x, k) => Math.abs(x - v[k])) }; }
+const ewNear = (x, ts) => Math.min(...ts.map(t => Math.abs(x - t)));
+function ewZigzagFig(pts){
+  if (pts.length !== 4) return null;
+  const { v, L } = ewLegs(pts);
+  if (!(v[1] > v[0] && v[2] < v[1] && v[3] > v[2])) return null;
+  const b = L[1] / L[0], c = L[2] / L[0];
+  if (!(b >= 0.236 && b < 0.886 && v[3] > v[1] && c >= 0.618 && c <= 2.618)) return null;
+  const q = 1 - Math.min(1, ewNear(b, [0.5, 0.618]) * 1.5 + ewNear(c, [1, 1.618, 0.618]) * 0.8);
+  return { t: 'zz', name: 'Zigzag', q };
+}
+function ewFlatFig(pts){
+  if (pts.length !== 4) return null;
+  const { v, L } = ewLegs(pts);
+  if (!(v[1] > v[0] && v[2] < v[1] && v[3] > v[2])) return null;
+  const b = L[1] / L[0], c = L[2] / L[0];
+  if (!(b >= 0.886 && b <= 1.618 && c >= 0.5 && c <= 2.618)) return null;
+  let sub, q;
+  if (b > 1.05 && c > 1.05 && v[3] > v[1]){ sub = 'expandida'; q = 1 - Math.min(1, ewNear(b, [1.236, 1.382]) + ewNear(c, [1.618, 1.382]) * 0.6); }
+  else if (b > 1.0 && v[3] < v[1]){ sub = 'corrida'; q = 0.55 - Math.min(0.5, Math.abs(c - 0.8)); }
+  else if (b <= 1.05 && c >= 0.85 && c <= 1.2){ sub = 'regular'; q = 1 - Math.min(1, Math.abs(b - 1) * 2 + Math.abs(c - 1)); }
+  else return null;
+  return { t: 'flat', name: 'Plana ' + sub, q };
+}
+const ewCorr3 = pts => { const a = ewZigzagFig(pts), b = ewFlatFig(pts); if (a && b) return a.q >= b.q ? a : b; return a || b; };
+function ewImpulseFig(pts){
+  if (pts.length !== 6) return null;
+  const { v, L } = ewLegs(pts);
+  if (!(v[1] > v[0] && v[2] > v[0] && v[3] > v[1] && v[4] > v[1] && v[5] > v[3])) return null;
+  if (!(v[2] < v[1] && v[4] < v[3])) return null;
+  const [w1, w2, w3, w4, w5] = L;
+  if (w3 < w1 && w3 < w5) return null;
+  const ext = w3 >= 1.5 * Math.max(w1, w5) ? 3 : w5 >= 1.5 * Math.max(w1, w3) ? 5 : w1 >= 1.5 * Math.max(w3, w5) ? 1 : 0;
+  const q = 1 - Math.min(1, (ewNear(w2 / w1, [0.5, 0.618]) + ewNear(w4 / w3, [0.382, 0.236, 0.5]) + ewNear(w3 / w1, [1.618, 2.618, 1]) * 0.5) / 2);
+  const alt = (pts[2].i - pts[1].i) * 2 < (pts[4].i - pts[3].i) || (pts[4].i - pts[3].i) * 2 < (pts[2].i - pts[1].i) ? 0.1 : 0;   // alternancia de tiempo entre 2 y 4
+  return { t: 'imp', name: 'Impulso' + (ext ? ' (onda ' + ext + ' extendida)' : ''), q: Math.min(1, q + alt) };
+}
+function ewDiagonalFig(pts){
+  if (pts.length !== 6) return null;
+  const { v, L } = ewLegs(pts);
+  if (!(v[1] > v[0] && v[2] > v[0] && v[3] > v[1] && v[4] < v[1] && v[4] > v[2] && v[5] > v[3])) return null;
+  const [w1, w2, w3, w4, w5] = L;
+  let sub;
+  if (w3 < w1 && w5 < w3 && w4 < w2) sub = 'contractiva';
+  else if (w3 > w1 && w5 > w3 && w4 > w2) sub = 'expansiva';
+  else return null;
+  const q = 0.75 - Math.min(0.5, ewNear(w2 / w1, [0.618, 0.786]) + ewNear(w4 / w3, [0.618, 0.786]) * 0.5);
+  return { t: 'diag', name: 'Diagonal ' + sub, q };
+}
+function ewTriangleFig(pts){
+  if (pts.length !== 6) return null;
+  const { v, L } = ewLegs(pts);
+  for (let k = 1; k < 6; k++) if (Math.sign(v[k] - v[k - 1]) !== (k % 2 ? 1 : -1)) return null;
+  const [a, b, c, d, e] = L;
+  for (let k = 1; k < 5; k++) if (L[k] < 0.5 * L[k - 1]) return null;                  // cada tramo retrocede al menos la mitad del anterior
+  let sub = null;
+  if (c < a && e < c && d < b) sub = b > a ? 'corrido' : 'contractivo';
+  else if (c > a && e > c && d > b && b > a) sub = 'expansivo';
+  if (!sub) return null;
+  if (Math.abs(v[5] - v[0]) > (sub === 'expansivo' ? e : a)) return null;               // un triángulo va de costado
+  if (sub === 'contractivo' && (Math.abs(v[1] - v[3]) < 0.1 * a || Math.abs(v[2] - v[4]) < 0.1 * a)) sub = 'de barrera';
+  const q = 0.7 - Math.min(0.5, (ewNear(b / a, [0.618, 0.786]) + ewNear(c / b, [0.618, 0.786]) + ewNear(d / c, [0.618, 0.786])) / 3);
+  return { t: 'tri', name: 'Triángulo ' + sub, q };
+}
+// combinaciones: W(3) X Y(3 o triángulo) y W X Y X Z
+function ewComboFig(pts){
+  const n = pts.length - 1;    // tramos
+  const parts = n === 7 ? [3, 1, 3] : n === 9 ? [3, 1, 5] : n === 11 ? [3, 1, 3, 1, 3] : n === 13 ? [3, 1, 3, 1, 5] : null;
+  if (!parts) return null;
+  const d = Math.sign(pts[1].p - pts[0].p) || 1, v = x => d * x.p;
+  let k = 0, q = 0, fs = [];
+  for (let s = 0; s < parts.length; s++){
+    const seg = pts.slice(k, k + parts[s] + 1);
+    if (parts[s] === 1){
+      if (!(v(seg[1]) < v(seg[0]))) return null;                       // X va en contra
+      if (!(v(seg[1]) > v(pts[0]) - 0.05 * Math.abs(pts[1].p - pts[0].p))) return null;   // X no pasa el origen de W
+    } else {
+      const f = parts[s] === 3 ? ewCorr3(seg) : ewTriangleFig(seg);
+      if (!f) return null;
+      if (parts[s] === 3 && Math.sign(seg[1].p - seg[0].p) !== d) return null;
+      if (parts[s] === 5 && s !== parts.length - 1) return null;
+      q += f.q; fs.push(f);
+    }
+    k += parts[s];
+  }
+  if (!(v(pts[n]) > v(pts[3]) - 0.2 * Math.abs(pts[3].p - pts[0].p))) return null;       // la Y/Z no queda muy detrás de W
+  const triple = parts.length === 5;
+  return { t: triple ? 'wxyxz' : 'wxy', name: triple ? 'Triple: W-X-Y-X-Z' : (fs.every(f => f.t === 'zz') ? 'Doble zigzag W-X-Y' : 'Combinación W-X-Y'), q: q / fs.length * 0.9, parts };
+}
+const EW_FIGS = [[5, [ewImpulseFig, 1.3], [ewDiagonalFig, 1.1], [ewTriangleFig, 1.05]], [3, [ewCorr3, 1.0]], [7, [ewComboFig, 0.95]], [9, [ewComboFig, 0.93]], [11, [ewComboFig, 0.92]], [13, [ewComboFig, 0.9]]];
+// Mejor cobertura de todo el historial
+function ewHistory(P){
+  const n = P.length; if (n < 4) return [];
+  const best = new Array(n).fill(-Infinity), from = new Array(n).fill(null); best[0] = 0;
+  for (let j = 1; j < n; j++){
+    if (best[j - 1] - 1 > best[j]){ best[j] = best[j - 1] - 1; from[j] = { i: j - 1, f: null }; }
+    for (const [len, ...cands] of EW_FIGS){
+      const i = j - len; if (i < 0 || best[i] === -Infinity) continue;
+      const pts = P.slice(i, j + 1);
+      for (const [fn, w] of cands){
+        const f = fn(pts); if (!f) continue;
+        const val = best[i] + len * w * (1 + f.q);
+        if (val > best[j]){ best[j] = val; from[j] = { i, f }; }
+      }
+    }
+  }
+  const out = []; let j = n - 1;
+  while (j > 0 && from[j]){ const s = from[j]; if (s.f) out.push({ i0: s.i, i1: j, f: s.f, pts: P.slice(s.i, j + 1) }); j = s.i; }
+  return out.reverse();
+}
+
+// ===== Conteos posibles de la onda en curso (para elegir con un clic) =====
+// Junta todos los conteos válidos que terminan en el último giro: impulso (con o sin A-B-C), triángulo
+// (completo o en formación), zigzag/plana, diagonal y W-X-Y. Los ordena del más probable al menos probable.
+function ewCands(P){
+  const n = P.length, out = [], fp = p => fmtPrice(p);
+  if (n < 3) return out;
+  const lastProv = !!P[n - 1].prov;
+  const add = (c) => { if (!out.some(o => o.name === c.name)) out.push(c); };
+  // 1) impulso (parcial o completo) + A-B-C opcional
+  for (let s = Math.max(0, n - 10); s <= n - 2; s++){
+    const d = P[s].hi ? -1 : 1, rest = n - s;
+    for (let imp = Math.min(6, rest); imp >= 3; imp--){
+      const a = P.slice(s, s + imp), corr = P.slice(s + imp);
+      if (corr.length > 3 || (corr.length && imp < 6) || !ewImpulseOk(a, d)) continue;
+      if (corr.length){
+        const v = x => d * x.p;
+        if (corr.length >= 2 && !(v(corr[1]) < v(a[5]))) continue;
+        if (corr.length >= 1 && !(v(corr[0]) > v(a[0]))) continue;
+        if (corr.length >= 3 && !(v(corr[2]) < v(corr[1]))) continue;
+      }
+      const C = { imp: a, d, corr }, sc = ewScore(a, d);
+      const labels = a.slice(1).map((_, k) => String(k + 1)).concat(corr.map((_, k) => 'ABC'[k]));
+      add({ name: 'Impulso ' + (d > 0 ? 'alcista' : 'bajista') + ' ' + labels.join('-') + (lastProv ? ' (en curso)' : ''),
+        pts: a.concat(corr), labels, lines: [], plan: ewPlanNow(C), start: a[0].i,
+        rank: rest * 10 + (imp === 6 ? 3 : imp) - sc * 4 });
+    }
+  }
+  // 2) triángulo al final (a-b-c, a-b-c-d en formación o a-b-c-d-e completo)
+  for (let legs = 3; legs <= 5; legs++){
+    const s = n - 1 - legs; if (s < 0) continue;
+    const pts = P.slice(s), { v, L } = ewLegs(pts);
+    let ok = true; for (let k = 1; k < L.length; k++) if (L[k] < 0.5 * L[k - 1] || L[k] > 1.9 * L[k - 1]) ok = false;
+    if (!ok) continue;
+    let sub = null;
+    if (L[2] < L[0] && (legs < 4 || L[3] < L[1]) && (legs < 5 || L[4] < L[2])) sub = 'contractivo';
+    else if (L[2] > L[0] && L[1] > L[0] && (legs < 4 || L[3] > L[1]) && (legs < 5 || L[4] > L[2])) sub = 'expansivo';
+    if (!sub) continue;
+    if (Math.abs(v[legs] - v[0]) > L[0] * 1.1) continue;
+    const d0 = Math.sign(pts[1].p - pts[0].p), thrust = -d0, A = L[0];   // el empuje sale para el lado contrario a la onda a
+    const lab = 'ABCDE'.slice(0, legs).split(''), lv = [], Lv = (p, txt, kind) => lv.push({ p, txt, kind });
+    let msg, inv = null, conf = null;
+    const end = pts[legs].p;
+    if (legs === 3){
+      msg = 'Triángulo ' + sub + ': a, b y c hechas, ahora la d.';
+      const dirD = -Math.sign(pts[3].p - pts[2].p);
+      Lv(end + dirD * 0.618 * L[2], 'Onda d: 61,8 % de la c', 'obj'); Lv(end + dirD * 0.786 * L[2], 'Onda d: 78,6 % de la c', 'obj');
+      inv = pts[2].p;
+    } else if (legs === 4){
+      msg = 'Triángulo ' + sub + ': a, b, c y d hechas, ahora la e; después, salida hacia ' + (thrust > 0 ? 'arriba' : 'abajo') + '.';
+      const dirE = -Math.sign(pts[4].p - pts[3].p);
+      Lv(end + dirE * 0.618 * L[3], 'Onda e: 61,8 % de la d', 'obj'); Lv(end + thrust * A, 'Empuje: ancho del triángulo', 'obj');
+      inv = pts[3].p; conf = end;
+    } else {
+      msg = 'Triángulo ' + sub + ' completo: se espera la salida hacia ' + (thrust > 0 ? 'arriba' : 'abajo') + '.';
+      Lv(end + thrust * A, 'Empuje: ancho del triángulo', 'obj'); Lv(end + thrust * A * 1.618, 'Empuje: 1,618 del ancho', 'obj');
+      inv = pts[3].p; conf = pts[4].p;
+    }
+    if (inv != null) Lv(inv, 'Invalida', 'inv'); if (conf != null) Lv(conf, 'Confirma si rompe', 'conf');
+    const name = 'Triángulo ' + sub + ' ' + lab.join('-').toLowerCase() + (legs < 5 ? ' (en formación)' : '');
+    const lines = legs >= 4 ? [[1, 3], [2, 4]] : [];
+    add({ name, pts, labels: lab, lines, plan: { msg, lv, inv, conf }, start: pts[0].i, rank: legs * 10 + (legs === 5 ? 2.5 : 2) });
+  }
+  // 3) zigzag o plana al final (completa) y zigzag con A y B (falta la C)
+  if (n >= 4){
+    const pts = P.slice(n - 4), f = ewCorr3(pts);
+    if (f){
+      const d0 = Math.sign(pts[1].p - pts[0].p), lv = [];
+      lv.push({ p: pts[3].p - d0 * 0.618 * Math.abs(pts[3].p - pts[0].p), txt: 'Giro: 61,8 % de toda la corrección', kind: 'obj' });
+      lv.push({ p: pts[2].p, txt: 'Confirma si rompe', kind: 'conf' });
+      add({ name: f.name + ' A-B-C completa', pts, labels: ['A', 'B', 'C'], lines: [], start: pts[0].i, rank: 30 + 1.5 + f.q,
+        plan: { msg: f.name + ' A-B-C completa: puede empezar un movimiento para el lado contrario.', lv, inv: null, conf: pts[2].p } });
+    }
+  }
+  if (n >= 3){
+    const pts = P.slice(n - 3), { L } = ewLegs(pts), b = L[1] / L[0];
+    if (b >= 0.236 && b < 0.886){
+      const d0 = Math.sign(pts[1].p - pts[0].p), lv = [];
+      lv.push({ p: pts[2].p + d0 * L[0], txt: 'Onda C = onda A', kind: 'obj' }); lv.push({ p: pts[2].p + d0 * 1.618 * L[0], txt: 'Onda C: 1,618 de la A', kind: 'obj' });
+      lv.push({ p: pts[0].p, txt: 'Invalida', kind: 'inv' }); lv.push({ p: pts[1].p, txt: 'Confirma si rompe', kind: 'conf' });
+      add({ name: 'Zigzag A-B, falta la C', pts, labels: ['A', 'B'], lines: [], start: pts[0].i, rank: 20 + 1 - Math.abs(b - 0.618),
+        plan: { msg: 'Zigzag: A y B hechas, ahora la C.', lv, inv: pts[0].p, conf: pts[1].p } });
+    }
+  }
+  // 4) diagonal completa al final
+  if (n >= 6){
+    const pts = P.slice(n - 6), f = ewDiagonalFig(pts);
+    if (f){
+      const lv = [{ p: pts[0].p, txt: 'Objetivo: origen de la diagonal', kind: 'obj' }, { p: pts[4].p, txt: 'Confirma si rompe', kind: 'conf' }, { p: pts[5].p, txt: 'Invalida', kind: 'inv' }];
+      add({ name: f.name + ' completa', pts, labels: ['1', '2', '3', '4', '5'], lines: [[1, 3], [2, 4]], start: pts[0].i, rank: 50 + 2.5 + f.q,
+        plan: { msg: f.name + ' completa: suele dar un giro rápido hasta donde empezó.', lv, inv: pts[5].p, conf: pts[4].p } });
+    }
+  }
+  // 5) W-X-Y o W-X-Y-X-Z completo al final
+  for (const legs of [7, 9, 11, 13]){
+    if (n < legs + 1) continue;
+    const pts = P.slice(n - 1 - legs), f = ewComboFig(pts); if (!f) continue;
+    const names = f.parts.length === 5 ? ['W', 'X', 'Y', 'X', 'Z'] : ['W', 'X', 'Y']; const labels = []; let k = 0;
+    f.parts.forEach((len, s) => { for (let m = 1; m < len; m++) labels.push('·' + 'abcde'[m - 1]); k += len; labels.push(names[s]); });
+    const lv = [{ p: pts[pts.length - 2].p, txt: 'Confirma si rompe', kind: 'conf' }];
+    add({ name: f.name + ' completa', pts, labels, lines: [], start: pts[0].i, rank: legs * 10 + 2 + f.q,
+      plan: { msg: f.name + ' completa: la corrección puede haber terminado.', lv, inv: null, conf: pts[pts.length - 2].p } });
+  }
+  out.sort((a, b) => b.rank - a.rank);
+  return out.slice(0, 6);
+}
+function ewRenderList(R){
+  let el = $('ewAlts');
+  if (!el){ el = document.createElement('div'); el.id = 'ewAlts'; $('overlay').parentNode.appendChild(el); }
+  if (!ind.on || !ind.showEw || !ind.ewList || !R){ el.hidden = true; return; }
+  const key = R.key + '|' + JSON.stringify(ind.ewPick || {}) + '|' + ind.ewShowMinor;
+  if (el.dataset.k === key + '|' + (ind.ewListOpen !== false)){ el.hidden = false; return; }
+  el.dataset.k = key + '|' + (ind.ewListOpen !== false); el.hidden = false; el.innerHTML = '';
+  const top = document.createElement('button'); top.className = 'ewi ewt'; top.textContent = (ind.ewListOpen !== false ? '▾ ' : '▸ ') + 'Conteos posibles';
+  top.onclick = () => indToggle(() => { ind.ewListOpen = ind.ewListOpen === false; });
+  el.appendChild(top); el.classList.toggle('closed', ind.ewListOpen === false);
+  if (ind.ewListOpen === false) return;
+  R.deg.forEach((D, k) => {
+    if (!D.major && !ind.ewShowMinor) return;
+    const h = document.createElement('div'); h.className = 'ewh'; h.textContent = D.major ? 'Grado mayor' : 'Grado menor';
+    h.style.color = D.major ? ind.ewColM : ind.ewColm; el.appendChild(h);
+    if (!D.alts.length){ const e = document.createElement('div'); e.className = 'ewi off'; e.textContent = 'Ninguno claro todavía'; el.appendChild(e); }
+    D.alts.forEach((c, j) => {
+      const b = document.createElement('button'); b.className = 'ewi' + (j === D.pickI ? ' on' : '');
+      b.textContent = (j + 1) + '. ' + c.name; b.title = c.plan ? c.plan.msg : '';
+      b.onclick = () => indToggle(() => { ind.ewPick = Object.assign({}, ind.ewPick, { [D.major ? 'M' : 'm']: j }); });
+      el.appendChild(b);
+    });
+    const hb = document.createElement('button'); hb.className = 'ewi' + (D.pickI === -1 ? ' on' : ''); hb.textContent = 'Ninguno (ocultar)';
+    hb.onclick = () => indToggle(() => { ind.ewPick = Object.assign({}, ind.ewPick, { [D.major ? 'M' : 'm']: -1 }); });
+    el.appendChild(hb);
+  });
+}
+
 function ewCalc(){
   if (!bars.length || bars.length < 60) return null;
   const last = bars[bars.length - 1];
-  const key = [state.sym, state.tf, bars.length, bars[0].time, last.time, last.high, last.low, ind.ewMajor, ind.ewMinor].join('|');
+  const key = [state.sym, state.tf, bars.length, bars[0].time, last.time, last.high, last.low, ind.ewMajor, ind.ewMinor, ind.ewHist, JSON.stringify(ind.ewPick || {})].join('|');
   if (ewCache.key === key) return ewCache.res;
   const atr = ewAtr(14);
   const deg = [ind.ewMajor, ind.ewMinor].map((m, k) => {
-    const P = ewZigzag(atr, m), C = ewFind(P);
-    return { P, C, plan: ewPlanNow(C), major: k === 0 };
+    const P = ewZigzag(atr, m), alts = ewCands(P), pk = (ind.ewPick || {})[k === 0 ? 'M' : 'm'];
+    const pickI = pk === -1 ? -1 : (pk != null && pk < alts.length ? pk : 0), cur = pickI >= 0 ? alts[pickI] || null : null;
+    const H = ind.ewHist ? ewHistory(P.filter(x => !x.prov)) : [];
+    return { P, alts, pickI, cur, H, plan: cur ? cur.plan : null, major: k === 0 };
   });
-  const res = { deg };
+  const res = { deg, key };
   ewCache = { key, res };
   return res;
 }
 function ewDraw(pw){
-  if (!ind.on || !ind.showEw || !bars.length) return;
-  const R = ewCalc(); if (!R) return;
+  if (!ind.on || !ind.showEw || !bars.length){ ewRenderList(null); return; }
+  const R = ewCalc(); ewRenderList(R); if (!R) return;
   const Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
   const n = bars.length, xEnd = X(n - 1);
   ctx.save();
@@ -3764,14 +4026,60 @@ function ewDraw(pw){
     for (const pt of pts){ const x = X(pt.i), y = Y(pt.p); if (x == null || y == null) { on = false; continue; } if (on) ctx.lineTo(x, y); else { ctx.moveTo(x, y); on = true; } }
     ctx.stroke(); ctx.setLineDash([]);
   };
+  // figuras de todo el historial (hasta donde empieza el conteo en curso)
+  let vr = null; try { vr = ts.getVisibleLogicalRange(); } catch {}
+  const vFrom = vr ? Math.floor(vr.from) : 0, vTo = vr ? Math.ceil(vr.to) : n, nVis = vTo - vFrom;
+  const SETS = { maj: { num: '①②③④⑤', let: 'ⒶⒷⒸⒹⒺ', W: 'Ⓦ', X: 'Ⓧ', Y: 'Ⓨ', Z: 'Ⓩ' }, min: { num: '12345', let: 'abcde', W: 'w', X: 'x', Y: 'y', Z: 'z' } };
+  const subLabel = (pt, txt, col) => {
+    const x = X(pt.i), y = Y(pt.p); if (x == null || y == null || x < -20 || x > pw + 20) return;
+    ctx.font = '600 10px "Instrument Sans", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = pt.hi ? 'bottom' : 'top';
+    ctx.globalAlpha = 0.8; ctx.fillStyle = col; ctx.fillText(txt, x, pt.hi ? y - 4 : y + 4); ctx.globalAlpha = 1;
+  };
+  const trendLine = (p1, p2, iEnd, col) => {
+    const x1 = X(p1.i), y1 = Y(p1.p), x2 = X(p2.i), y2 = Y(p2.p); if ([x1, y1, x2, y2].some(z => z == null) || x2 === x1) return;
+    const xe = X(iEnd); if (xe == null) return; const ye = y1 + (y2 - y1) * (xe - x1) / (x2 - x1);
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  };
+  for (const D of R.deg.slice().reverse()){
+    if (!ind.ewHist || !D.H || (!D.major && (!ind.ewShowMinor || nVis > 500))) continue;
+    const col = D.major ? ind.ewColM : ind.ewColm, S = SETS[D.major ? 'maj' : 'min'], stop = D.cur ? D.cur.start : Infinity;
+    for (const F of D.H){
+      const pts = F.pts, a = pts[0].i, b = pts[pts.length - 1].i;
+      if (b > stop || b < vFrom - 5 || a > vTo + 5) continue;
+      path(pts, col, D.major ? 1.6 : 1, D.major ? [] : [4, 3]);
+      const t = F.f.t;
+      if (t === 'imp' || t === 'diag') pts.slice(1).forEach((pt, k) => label(pt, S.num[k], col, D.major));
+      else if (t === 'zz' || t === 'flat') pts.slice(1).forEach((pt, k) => label(pt, S.let[k], col, D.major));
+      else if (t === 'tri') pts.slice(1).forEach((pt, k) => label(pt, S.let[k], col, D.major));
+      else {
+        const names = F.f.parts.length === 5 ? ['W', 'X', 'Y', 'X', 'Z'] : ['W', 'X', 'Y']; let k = 0;
+        F.f.parts.forEach((len, s) => { if (len > 1) for (let m = 1; m < len; m++) subLabel(pts[k + m], 'abcde'[m - 1], col); k += len; label(pts[k], S[names[s]], col, D.major); });
+      }
+      if (t === 'tri' || t === 'diag'){ trendLine(pts[1], pts[3], pts[5].i, col); trendLine(pts[2], pts[4], pts[5].i, col); }
+      if (ind.ewNames){
+        const last = pts[pts.length - 1], x = X(last.i), y = Y(last.p);
+        if (x != null && y != null){
+          const txt = (D.major ? '' : 'menor · ') + F.f.name; ctx.font = '600 10px "Instrument Sans", system-ui, sans-serif';
+          const tw = ctx.measureText(txt).width + 8, yy = last.hi ? y - (D.major ? 38 : 22) : y + (D.major ? 38 : 22);
+          ctx.globalAlpha = 0.85; ctx.fillStyle = css('--surface'); ctx.fillRect(x - tw / 2, yy - 7, tw, 14); ctx.globalAlpha = 1;
+          ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, yy);
+        }
+      }
+    }
+  }
   // primero el grado menor (debajo), después el mayor
   for (const D of R.deg.slice().reverse()){
     if (!D.major && !ind.ewShowMinor) continue;
-    const C = D.C, col = D.major ? ind.ewColM : ind.ewColm; if (!C) continue;
-    const pts = C.imp.concat(C.corr);
+    const C = D.cur, col = D.major ? ind.ewColM : ind.ewColm; if (!C) continue;
+    const pts = C.pts, S = SETS[D.major ? 'maj' : 'min'];
     path(pts, col, D.major ? 2 : 1.2, D.major ? [] : [4, 3]);
-    C.imp.forEach((pt, k) => { if (k) label(pt, (D.major ? MAJ : MIN)[k - 1], col, D.major); });
-    C.corr.forEach((pt, k) => label(pt, (D.major ? MAJC : MINC)[k], col, D.major));
+    C.labels.forEach((lb, k) => {
+      const pt = pts[k + 1]; if (!pt) return;
+      if (lb[0] === '·') return subLabel(pt, lb.slice(1), col);
+      const g = /[1-5]/.test(lb) ? S.num[+lb - 1] : 'ABCDE'.includes(lb) ? S.let['ABCDE'.indexOf(lb)] : S[lb] || lb;
+      label(pt, g, col, D.major);
+    });
+    (C.lines || []).forEach(([u, w]) => { if (pts[u] && pts[w]) trendLine(pts[u], pts[w], Math.max(pts[pts.length - 1].i, n - 1) + 10, col); });
     // niveles de la onda en curso
     if (ind.ewProj && D.plan && (D.major || !ind.ewProjMajorOnly)){
       const last = pts[pts.length - 1], x1 = Math.max(0, X(last.i) ?? 0), x2 = Math.min(pw, (xEnd ?? pw) + 120);
@@ -3792,8 +4100,8 @@ function ewDraw(pw){
     R.deg.forEach(D => {
       if (!D.major && !ind.ewShowMinor) return;
       const name = D.major ? 'Elliott grado mayor' : 'Elliott grado menor', col = D.major ? ind.ewColM : ind.ewColm;
-      if (!D.plan){ lines.push([name + ': sin un conteo claro todavía.', css('--muted')]); return; }
-      lines.push([name + ': ' + D.plan.msg, col]);
+      if (!D.plan){ lines.push([name + ': ' + (D.pickI === -1 ? 'oculto.' : 'sin un conteo claro todavía.'), css('--muted')]); return; }
+      lines.push([name + ' (' + (D.pickI + 1) + ' de ' + D.alts.length + '): ' + D.plan.msg, col]);
       const parts = [];
       if (D.plan.inv != null) parts.push('se invalida si pasa ' + fmtPrice(D.plan.inv));
       if (D.plan.conf != null) parts.push('se confirma si rompe ' + fmtPrice(D.plan.conf));
@@ -3805,8 +4113,9 @@ function ewDraw(pw){
       ctx.fillStyle = css('--surface') + 'e6'; ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 6) : ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
       lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
+      const el = $('ewAlts'); if (el){ el.style.top = (y + h + 6) + 'px'; el.style.right = (cv.clientWidth - pw + 8) + 'px'; }
     }
-  }
+  } else { const el = $('ewAlts'); if (el){ el.style.top = '8px'; el.style.right = (cv.clientWidth - pw + 8) + 'px'; } }
   ctx.restore();
 }
 
