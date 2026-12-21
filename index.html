@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -224,6 +224,10 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 #overlay{z-index:5}
 [hidden]{display:none!important}
 #overlay{pointer-events:none;touch-action:none}
+/* celular: el pellizco agranda solo el gráfico, nunca la página */
+html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#chart,#chart *{touch-action:none}
+@media (max-width:820px){input,select,textarea{font-size:16px!important}}
 #overlay.active{pointer-events:auto;cursor:crosshair}
 #status{position:absolute;inset:0;z-index:6;display:grid;place-items:center;color:var(--muted);pointer-events:none;padding:20px;text-align:center}
 #hint{position:absolute;z-index:7;left:12px;top:10px;font-size:13px;color:var(--muted);background:var(--surface);padding:2px 8px;border-radius:6px;pointer-events:none}
@@ -1332,7 +1336,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 00:25';
+const APP_VER = '22/12/2026 00:35';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -5479,6 +5483,9 @@ addEventListener('storage', e => {
 /* ---------- Teléfono: menú y herramientas en desplegables ---------- */
 $('tfMob').onchange = () => { state.tf = $('tfMob').value; LS.set('mt.state', state); renderTfs(); load(); };
 $('mobMenuBtn').onclick = () => document.body.classList.toggle('mobMenu');
+// iPhone: Safari ignora "user-scalable=no", así que se frena acá el zoom de la página (pellizco); el doble toque lo frena el CSS
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('#chart')) e.preventDefault(); }, { passive: false });
 /* Menús desplegables "Indicadores" y "Trades" */
 for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togLiq', 'togEw']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
