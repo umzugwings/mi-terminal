@@ -1360,6 +1360,17 @@ if (!LS.get('mt.stkMerge', false)){   // Acciones, Libre, Acciones CreceTrader y
   }
   LS.set('mt.stkMerge', true);
 }
+if (!LS.get('mt.stkMerge2', false)){   // CreceTrader también va dentro de «Acciones», como una sección más
+  const acc = groups.find(g => g.name === 'Acciones'), ct = groups.find(g => g.name === 'CreceTrader');
+  if (acc && ct && acc !== ct){
+    const cur = groups[gIdx];
+    acc.syms.push('§CreceTrader', ...ct.syms.filter(x => !x.startsWith('§') && !acc.syms.includes(x)));
+    groups = groups.filter(g => g !== ct);
+    gIdx = cur === ct ? groups.indexOf(acc) : Math.max(0, groups.indexOf(cur));
+    LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx);
+  }
+  LS.set('mt.stkMerge2', true);
+}
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
 const watchSyms = () => watch.filter(x => !isSec(x));
@@ -1490,7 +1501,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:15';
+const APP_VER = '22/12/2026 02:25';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
