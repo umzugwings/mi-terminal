@@ -1384,6 +1384,11 @@ if (!LS.get('mt.allInOne', false)){   // todo en una sola lista, separado en sec
   groups = [all]; gIdx = 0;
   LS.set('mt.groups', groups); LS.set('mt.gIdx', gIdx); LS.set('mt.allInOne', true);
 }
+if (!LS.get('mt.stkOneSec', false)){   // todas las acciones en una sola sección «Acciones»
+  const drop = ['§Libre', '§Acciones CreceTrader', '§Chips', '§CreceTrader'];
+  groups.forEach(g => { g.syms = g.syms.filter(x => !drop.includes(x)); });
+  LS.set('mt.groups', groups); LS.set('mt.stkOneSec', true);
+}
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
 const watchSyms = () => watch.filter(x => !isSec(x));
@@ -1514,7 +1519,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:35';
+const APP_VER = '22/12/2026 02:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
