@@ -549,7 +549,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
-  <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
+  <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe con sus zonas, líneas, Fibonacci y rangos (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
   </div></span>
   <span id="trDD" class="indDD"><button id="togTrDD" class="ghost tog" title="Trades míos, Trades ZS y Swing" aria-haspopup="true" aria-expanded="false">Trades <span class="ddc">▾</span></button>
   <div id="trMenu" class="indMenu" role="menu">
@@ -1533,7 +1533,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 04:20';
+const APP_VER = '22/12/2026 04:35';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3812,8 +3812,88 @@ const PPC_FIGS = [
 const PPC_LB = { I: ['1', '2', '3', '4', '5'], C: ['A', 'B', 'C'], T: ['A', 'B', 'C', 'D', 'E'], W: ['W', 'X', 'Y'] };
 const PPC_CIRC = { '1': '①', '2': '②', '3': '③', '4': '④', '5': '⑤', A: 'Ⓐ', B: 'Ⓑ', C: 'Ⓒ', D: 'Ⓓ', E: 'Ⓔ', W: 'Ⓦ', X: 'Ⓧ', Y: 'Ⓨ' };
 const pappeLabel = (l, deg) => deg <= 12 ? PPC_CIRC[l] || l : deg === 13 ? '(' + l + ')' : l;
+// resto de los dibujos del gráfico de Pappe (zonas, líneas, Fibonacci, rangos y la posición larga)
+const PPT = (t, o) => t + (o || 0) * 900;   // hora + velas de 15 min (puntos dibujados hacia el futuro)
+const PPC_RECT = [   // [t1, p1, t2, p2, borde, relleno, grosor]
+  [PPT(1796092200, 244), 60925.44, 1796058900, 61291.86, null, 'rgba(255,235,59,.3)', 1],
+  [PPT(1797823800, 48), 50126.83, PPT(1797823800, 500), 49947.7, 'rgba(255,235,59,.3)', 'rgba(255,235,59,.3)', 4],
+  [1797598800, 51623.17, PPT(1797814800, 304), 52627.94, 'rgba(255,235,59,.3)', 'rgba(255,235,59,.3)', 4],
+  [1797292800, 44347.08, 1797626700, 43740.46, 'rgba(255,235,59,.3)', 'rgba(255,235,59,.3)', 4],
+  [1791810000, 82717.39, 1791811740, 82388.79, 'rgba(99,99,99,.48)', 'rgba(255,255,255,.29)', 1],
+  [1791896400, 83060.06, 1791898140, 83353.33, 'rgba(99,99,99,.48)', 'rgba(255,255,255,.29)', 1],
+  [1673481600, 19114, 1680480000, 19895, 'rgba(99,99,99,.48)', 'rgba(255,235,59,.29)', 1],
+  [PPT(1797823800, 48), 48765.25, PPT(1797823800, 500), 48590.99, 'rgba(255,235,59,.3)', 'rgba(255,235,59,.3)', 4],
+  [1797323400, 42874.35, 1797561900, 42302.91, 'rgba(255,235,59,.3)', 'rgba(255,235,59,.3)', 4]
+];
+const RD = '#f23645', RR = '#ff1100', WH = '#ffffff';
+const PPC_LINES = [   // [t1, p1, t2, p2, color, grosor, punteada, texto]
+  [1796166900, 59522.78, PPT(1796252400, 3), 58847.64, RD, 2], [1796475600, 40782.16, PPT(1797623100, 857), 40782.16, RD, 4],
+  [1797507000, 45612.79, 1797509400, 45651.9, WH, 1, 1], [1795976100, 60925.44, PPT(1796092200, 92), 60925.44, RD, 2],
+  [1795442400, 64504.62, 1796122800, 61428.2, WH, 2], [1790942400, 87219.4, 1792598400, 84842.65, RR, 2],
+  [1797505800, 45796.2, 1797509100, 45745.55, WH, 1, 1], [1797444900, 42455.93, PPT(1797818400, 381), 42455.93, RD, 2, 1],
+  [1790596800, 82555.44, 1793376000, 76172.75, RR, 2], [1797001200, 45620, 1797444900, 42455.93, WH, 1, 1],
+  [1654128000, 19569, 1678406400, 19569, RD, 1], [1797694200, 47409.4, 1797714000, 47294.85, WH, 1, 1],
+  [1796200200, 60691.32, PPT(1796252400, 3), 59590.49, RD, 2], [1795240800, 55081.31, 1796069700, 57794.21, '#dbdbdb', 2],
+  [1778054400, 82833, 1790150400, 82833, RD, 1], [1768176000, 86445.82, 1791417600, 86445.82, RD, 1],
+  [1795241700, 55081.31, PPT(1796001300, 338), 55081.31, RD, 2], [1797669900, 46830, 1797735600, 46115, WH, 1, 1],
+  [1768420800, 97939, PPT(1793836800, 647), 97939, RD, 1], [1797138000, 48702.2, 1797337800, 46121.48, WH, 1, 1],
+  [1654473600, 18477.26, 1670803200, 15418.14, RR, 1], [1796835600, 51085.8, PPT(1797434100, 551), 51085.8, '#ff9800', 4, 0, 'tomar el alto']
+];
+const PPC_FIB = [   // [t1, p1 (punto 1), t2, p2 (punto 2), niveles]: el nivel 0 va en el punto 2 y el 1 en el punto 1
+  [1797762600, 42455.93, PPT(1797885900, 111), 47444.26, [0.5, 0.618]],
+  [1676160000, 24258, 1677110400, 21376, [1.236, 1.38]], [1676246400, 24258, 1677196800, 21376, [1.25]],
+  [1676851200, 15479, 1684108800, 25270, [0.5, 0.618]]
+];
+const PPC_RANGE = [[1759708800, 126272, 1796472000, 40782.16], [1636329600, 69000, 1668988800, 15479], [1385337600, 1163, 1421020800, 152.4], [1512950400, 19666, 1544400000, 3122.28]];
+const PPC_RR = { t1: PPT(1797811200, 8), t2: PPT(1797811200, 49), e: 41949, sl: 41949 - 1249, tp: 41949 + 9994 };
+function pappeExtras(pw){
+  const Y = p => candles.priceToCoordinate(p), X = t => timeToX(t + TZ), ok = (...a) => a.every(v => v != null && isFinite(v));
+  const fs = '600 11px "Instrument Sans", system-ui, sans-serif';
+  ctx.save(); ctx.font = fs;
+  for (const [t1, p1, t2, p2, bd, bg, w] of PPC_RECT){
+    const x1 = X(t1), x2 = X(t2), y1 = Y(p1), y2 = Y(p2); if (!ok(x1, x2, y1, y2)) continue;
+    const x = Math.min(x1, x2), y = Math.min(y1, y2), W = Math.abs(x2 - x1), H = Math.abs(y2 - y1);
+    ctx.fillStyle = bg; ctx.fillRect(x, y, W, H); if (bd){ ctx.strokeStyle = bd; ctx.lineWidth = w; ctx.strokeRect(x, y, W, H); }
+  }
+  for (const [t1, p1, t2, p2] of PPC_RANGE){   // rango de fecha y precio con su medida
+    const x1 = X(t1), x2 = X(t2), y1 = Y(p1), y2 = Y(p2); if (!ok(x1, x2, y1, y2)) continue;
+    ctx.fillStyle = 'rgba(242,54,69,.25)'; ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+    ctx.strokeStyle = WH; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo((x1 + x2) / 2, y1); ctx.lineTo((x1 + x2) / 2, y2); ctx.moveTo(x1, (y1 + y2) / 2); ctx.lineTo(x2, (y1 + y2) / 2); ctx.stroke();
+    const pct = (p2 - p1) / p1 * 100, days = Math.round((t2 - t1) / 86400);
+    const txt = fmtPrice(p2 - p1) + ' (' + (pct >= 0 ? '+' : '') + pct.toFixed(2).replace('.', ',') + ' %) · ' + days + ' días';
+    ctx.fillStyle = 'rgba(242,54,69,.85)'; const tw = ctx.measureText(txt).width + 10, tx = (x1 + x2) / 2 - tw / 2, ty = Math.max(y1, y2) + 4;
+    ctx.fillRect(tx, ty, tw, 17); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, (x1 + x2) / 2, ty + 9);
+  }
+  for (const [t1, p1, t2, p2, c, w, dot, txt] of PPC_LINES){
+    const x1 = X(t1), x2 = X(t2), y1 = Y(p1), y2 = Y(p2); if (!ok(x1, x2, y1, y2)) continue;
+    ctx.strokeStyle = c; ctx.lineWidth = w; ctx.setLineDash(dot ? [2, 3] : []); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+    if (txt){ ctx.fillStyle = c; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(txt, (x1 + x2) / 2, (y1 + y2) / 2 - 4); }
+  }
+  for (const [t1, p1, t2, p2, lv] of PPC_FIB){
+    const x1 = X(t1), x2 = X(t2); if (!ok(x1, x2)) continue;
+    const xa = Math.min(x1, x2), xb = Math.max(x1, x2);
+    lv.forEach((c, k) => {
+      const p = p2 + (p1 - p2) * c, y = Y(p); if (!ok(y)) return;
+      const col = ['#ff9800', '#4caf50', '#2196f3'][k % 3];
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(xb, y); ctx.stroke();
+      ctx.fillStyle = col; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText(String(c).replace('.', ',') + ' (' + fmtPrice(p) + ')', xa - 4, y + 5);
+    });
+  }
+  { const r = PPC_RR, x1 = X(r.t1), x2 = X(r.t2), ye = Y(r.e), ys = Y(r.sl), yt = Y(r.tp);   // posición larga
+    if (ok(x1, x2, ye, ys, yt)){
+      ctx.fillStyle = 'rgba(8,153,129,.25)'; ctx.fillRect(x1, yt, x2 - x1, ye - yt);
+      ctx.fillStyle = 'rgba(242,54,69,.25)'; ctx.fillRect(x1, ye, x2 - x1, ys - ye);
+      ctx.strokeStyle = '#9598a1'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x1, ye); ctx.lineTo(x2, ye); ctx.stroke();
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#26a69a';
+      ctx.fillText('Objetivo ' + fmtPrice(r.tp) + ' · R:R ' + (9994 / 1249).toFixed(1).replace('.', ','), x2 + 4, yt);
+      ctx.fillStyle = '#d1d4dc'; ctx.fillText('Entrada ' + fmtPrice(r.e), x2 + 4, ye); ctx.fillStyle = '#ef5350'; ctx.fillText('Stop ' + fmtPrice(r.sl), x2 + 4, ys);
+    }
+  }
+  ctx.restore();
+}
 function pappeDraw(pw){
   if (!ind.on || !ind.showPappe || !bars.length || !isBTC(state.sym)) return;
+  try { pappeExtras(pw); } catch (e){}
   const Y = p => candles.priceToCoordinate(p), X = t => timeToX(t + TZ);
   ctx.save(); ctx.lineJoin = 'round'; ctx.textAlign = 'center';
   for (const [k, deg, col, P] of PPC_FIGS){
