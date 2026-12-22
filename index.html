@@ -1532,7 +1532,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 03:20';
+const APP_VER = '22/12/2026 03:30';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3825,6 +3825,11 @@ function ztDraw(pw){
     ctx.fillStyle = cL; ctx.fillRect(xf, Math.min(yE, yT), x2 - xf, Math.abs(yT - yE));
     ctx.fillStyle = cS; ctx.fillRect(xf, Math.min(yE, yS), x2 - xf, Math.abs(yS - yE));
     ctx.globalAlpha = 1; ctx.strokeStyle = css('--text'); ctx.lineWidth = isOpen ? 1.6 : 1; ctx.beginPath(); ctx.moveTo(xf, yE); ctx.lineTo(x2, yE); ctx.stroke();
+    if (!isOpen){   // recuadro fino según el resultado: verde ganador, amarillo break even, rojo stop
+      const top = Math.min(yT, yS), hgt = Math.abs(yT - yS);
+      ctx.strokeStyle = t.res === 'tp' ? '#22c55e' : t.res === 'be' ? '#facc15' : '#ef4444'; ctx.lineWidth = 1; ctx.globalAlpha = .9;
+      ctx.strokeRect(Math.round(xf) + .5, Math.round(top) + .5, Math.max(1, Math.round(x2 - xf)), Math.round(hgt)); ctx.globalAlpha = 1;
+    }
     if (t.beOn && yS2 != null){ ctx.strokeStyle = cL; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(xf, yS2); ctx.lineTo(x2, yS2); ctx.stroke(); ctx.setLineDash([]); }
     if (isOpen){ tag((up ? 'Largo' : 'Corto') + ' abierto' + (t.beOn ? ' · BE' : ''), x2 + 3, yE, up ? cL : cS); tag('TP ' + fmtPrice(t.tp), x2 + 3, yT, cL); tag((t.beOn ? 'SL BE ' : 'SL ') + fmtPrice(t.sl), x2 + 3, t.beOn ? (yS2 ?? yS) : yS, t.beOn ? cL : cS); }
     else tag(t.res === 'be' ? 'BE 0R' : (t.r > 0 ? '+' : '') + t.r.toFixed(1) + 'R', x2 + 3, t.res === 'tp' ? yT : t.res === 'be' ? yE : yS, t.res === 'tp' ? cL : t.res === 'be' ? css('--muted') : cS);
