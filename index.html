@@ -549,6 +549,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
+  <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
   </div></span>
   <span id="trDD" class="indDD"><button id="togTrDD" class="ghost tog" title="Trades míos, Trades ZS y Swing" aria-haspopup="true" aria-expanded="false">Trades <span class="ddc">▾</span></button>
   <div id="trMenu" class="indMenu" role="menu">
@@ -1532,7 +1533,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 04:05';
+const APP_VER = '22/12/2026 04:20';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2441,6 +2442,7 @@ function drawOverlay(){
   try { ewDraw(pw); } catch (e){}
   try { swDraw(pw); } catch (e){}
   try { ztDraw(pw); } catch (e){}
+  try { pappeDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3788,6 +3790,52 @@ function ztCalc(){
   ztCache = { key, res };
   return res;
 }
+/* ===== Conteo Pappe: el conteo de Elliott de Pappe en TradingView (BTCUSD 15m), copiado tal cual, solo para BTC ===== */
+// cada figura: tipo (I impulso, C corrección, T triángulo, W combinación W-X-Y), grado, color y puntos [hora UTC en segundos, precio]
+const PPC_T0 = 1797885000, PPC_F = o => PPC_T0 + o * 900;   // puntos proyectados a futuro: velas de 15 min después de la última
+const PPC_FIGS = [
+  ['I', 13, '#ff9800', [[1668988800, 15479], [1676592000, 25669.46], [1678492800, 19638.34], [1737331200, 109356], [1743984000, 74434], [1759708800, 126272]]],
+  ['I', 14, '#ffffff', [[1668988800, 15479], [1670976000, 18373], [1671408000, 16293], [1675296000, 24258], [1676246400, 21376], [1676505600, 25270]]],
+  ['I', 13, '#ff9800', [[1759708800, 126272], [1760659200, 103530], [1761523200, 116381], [1763683200, 80537], [1768348800, 97939], [1770336000, 59930]]],
+  ['I', 12, '#ffeb3b', [[1790748000 - 202 * 900, 87373.64], [1793383200, 76172.75], [1793804400, 81105.28], [1795240800, 55081.31], [1796131800, 61485.92], [1796428800, 40980.73]]],
+  ['T', 13, '#ff9800', [[1795241700, 55081.31], [1795443300, 64504.62], [1795617900, 57209.34], [1795767300, 62125], [1796069700, 57794.21], [1796122800, 61428.2]]],
+  ['I', 13, '#ff9800', [[1796475600, 40782.16], [1796480100, 43855.56], [1796512500, 42483.4], [1796634000, 48730], [1796786700, 46804.81], [1796836200, 51085.8]]],
+  ['I', 14, '#ffffff', [[1796835600, 51085.8], [1797001200, 45620], [1797138000, 48702.2], [1797317100, 43632.36], [1797337800, 46121.48], [1797444900, 42455.93]]],
+  ['C', 14, '#ffffff', [[1797444900, 42455.93], [1797531300, 46447.3], [1797600600, 43789.57], [1797668100, 47444.26]]],
+  ['I', 14, '#808080', [[1797668100, 47444.26], [1797669900, 46830], [1797694200, 47409.4], [1797701400, 46532.79], [1797714000, 47294.85], [1797735600, 46115]]],
+  ['W', 14, '#808080', [[1797735600, 46115], [1797747300, 46667.71], [1797761700, 46228.38], [1797771600, 47385]]],
+  ['W', 13, '#ff9800', [[1797436800, 42455.93], [1797667200, 47714.49], [PPC_F(18), 43879.93], [PPC_F(155), 50174.93]]],
+  ['C', 14, '#ffffff', [[PPC_F(5), 44485.61], [PPC_F(93), 48396.69], [PPC_F(179), 46488], [PPC_F(236), 49809.82]]],
+  ['I', 14, '#ffffff', [[PPC_F(238), 49927.46], [PPC_F(305), 47452.7], [PPC_F(366), 48582.54], [PPC_F(472), 43014.8], [PPC_F(592), 43467.01], [PPC_F(634), 41795.33]]]
+];
+// etiquetas según el grado, como en TradingView: 12 en círculo, 13 entre paréntesis, 14 simples
+const PPC_LB = { I: ['1', '2', '3', '4', '5'], C: ['A', 'B', 'C'], T: ['A', 'B', 'C', 'D', 'E'], W: ['W', 'X', 'Y'] };
+const PPC_CIRC = { '1': '①', '2': '②', '3': '③', '4': '④', '5': '⑤', A: 'Ⓐ', B: 'Ⓑ', C: 'Ⓒ', D: 'Ⓓ', E: 'Ⓔ', W: 'Ⓦ', X: 'Ⓧ', Y: 'Ⓨ' };
+const pappeLabel = (l, deg) => deg <= 12 ? PPC_CIRC[l] || l : deg === 13 ? '(' + l + ')' : l;
+function pappeDraw(pw){
+  if (!ind.on || !ind.showPappe || !bars.length || !isBTC(state.sym)) return;
+  const Y = p => candles.priceToCoordinate(p), X = t => timeToX(t + TZ);
+  ctx.save(); ctx.lineJoin = 'round'; ctx.textAlign = 'center';
+  for (const [k, deg, col, P] of PPC_FIGS){
+    const xy = P.map(([t, p]) => [X(t), Y(p), p]);
+    if (xy.some(([x, y]) => x == null || y == null)) continue;
+    if (Math.max(...xy.map(a => a[0])) < 0 || Math.min(...xy.map(a => a[0])) > pw) continue;
+    const w = deg <= 12 ? 2 : deg === 13 ? 1.6 : 1.2;
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.globalAlpha = .9;
+    ctx.beginPath(); xy.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+    if (k === 'T'){   // líneas del triángulo: a-c-e y b-d
+      ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(xy[1][0], xy[1][1]); ctx.lineTo(xy[3][0], xy[3][1]); ctx.lineTo(xy[5][0], xy[5][1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(xy[2][0], xy[2][1]); ctx.lineTo(xy[4][0], xy[4][1]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = col; ctx.font = '700 ' + (deg <= 12 ? 14 : deg === 13 ? 12.5 : 11.5) + 'px "Instrument Sans", system-ui, sans-serif';
+    PPC_LB[k].forEach((l, i) => {
+      const [x, y, p] = xy[i + 1], prev = xy[i][2], top = p > prev;   // un máximo lleva la etiqueta arriba, un mínimo abajo
+      ctx.textBaseline = top ? 'bottom' : 'top'; ctx.fillText(pappeLabel(l, deg), x, y + (top ? -5 : 5));
+    });
+  }
+  ctx.restore();
+}
 function ztDraw(pw){
   if (!ind.on || !ind.showZt || !bars.length) return;
   const Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[Math.min(i, bars.length - 1)].time);
@@ -4737,7 +4785,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -5085,6 +5133,7 @@ $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
 $('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
 $('togEw').onclick = () => indToggle(() => ind.showEw = !ind.showEw);
+$('togPappe').onclick = () => indToggle(() => ind.showPappe = !ind.showPappe);
 $('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
@@ -5752,7 +5801,7 @@ if (window.visualViewport){
   visualViewport.addEventListener('resize', chk); chk();
 }
 /* Menús desplegables "Indicadores" y "Trades" */
-for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togLiq', 'togEw']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togLiq', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => { const r = btn.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + 'px'; menu.style.left = Math.max(6, Math.min(r.left, innerWidth - 186)) + 'px'; };
   const setOpen = o => { dd.classList.toggle('open', o); btn.setAttribute('aria-expanded', o); if (o) place(); };
