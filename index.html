@@ -547,6 +547,8 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togZs" class="ghost tog" title="Mostrar u ocultar la EMA y los techos y suelos ZS">EMA y Pivotes</button>
   <button id="togSqz" class="ghost tog" title="Mostrar u ocultar el Squeeze Momentum">Squeeze</button>
   <button id="togRsi" class="ghost tog" title="Mostrar u ocultar el RSI">RSI</button>
+  <button id="togOi" class="ghost tog" title="Open interest agregado de Binance y Bybit (solo cripto)">Open interest</button>
+  <button id="togLiqA" class="ghost tog" title="Liquidaciones agregadas de Binance, Bybit y OKX por vela (solo cripto)">Liquidaciones</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
   <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe con sus zonas, líneas, Fibonacci y rangos (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
@@ -914,7 +916,7 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.fxAt' || k === 'mt.fxQ' || k === 'mt.tdKey' || k === 'mt.fhKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.aiKey' || /^mt\.liq\./.test(k) || k === 'mt.fxAt' || k === 'mt.fxQ' || k === 'mt.tdKey' || k === 'mt.fhKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
   let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
@@ -1533,7 +1535,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 04:35';
+const APP_VER = '22/12/2026 04:55';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -4838,6 +4840,90 @@ function swDraw(pw){
     }
   } else if (!last) swLastSeen.id = null;
 }
+/* ===== Open interest y liquidaciones agregadas (cripto) =====
+   Open interest: Binance + Bybit (historial). Liquidaciones: Binance + Bybit + OKX en vivo desde que abrís la página,
+   más lo último que guarda OKX; se van guardando en este equipo, así con el tiempo hay más historial. */
+const usdFmt = v => { const a = Math.abs(v); return (v < 0 ? '-' : '') + (a >= 1e9 ? (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a >= 1e3 ? (a / 1e3).toFixed(0) + 'K' : a.toFixed(0)); };
+const oiLine = chart.addLineSeries({ priceScaleId: 'oi', lineWidth: 2, color: '#f7a600', priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, priceFormat: { type: 'custom', formatter: usdFmt, minMove: 1 } });
+const liqHist = chart.addHistogramSeries({ priceScaleId: 'liqa', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'custom', formatter: v => usdFmt(Math.abs(v)), minMove: 1 } });
+const perpBase = s => { if (isST(s)) return null; const d = dispName(s); const q = ['USDT', 'USDC', 'FDUSD', 'USD', 'EUR'].find(q => d.endsWith(q) && d.length > q.length); return q ? d.slice(0, -q.length) : null; };
+const OI = { key: '', data: null, at: 0, busy: false };
+const OI_BN = { '1m': '5m', '3m': '5m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '8h': '6h', '12h': '12h' };
+const OI_BY = { '1m': '5min', '3m': '5min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1h', '2h': '1h', '4h': '4h', '6h': '4h', '8h': '4h', '12h': '4h' };
+async function oiLoad(){
+  const base = perpBase(state.sym), tf = state.tf, k = base + '|' + tf;
+  if (!base || OI.busy || (OI.key === k && Date.now() - OI.at < 60e3)) return;
+  OI.busy = true;
+  try {
+    const sym = base + 'USDT', bp = OI_BN[tf] || '1d', yp = OI_BY[tf] || '1d';
+    const [bn, by] = await Promise.all([
+      getJSON('https://fapi.binance.com/futures/data/openInterestHist?symbol=' + sym + '&period=' + bp + '&limit=500').catch(() => []),
+      (async () => { let out = [], cur = ''; for (let p = 0; p < 3; p++){ const j = await getJSON('https://api.bybit.com/v5/market/open-interest?category=linear&symbol=' + sym + '&intervalTime=' + yp + '&limit=200' + (cur ? '&cursor=' + encodeURIComponent(cur) : '')); const L = (j.result && j.result.list) || []; out = out.concat(L); cur = j.result && j.result.nextPageCursor; if (!cur || L.length < 200) break; } return out; })().catch(() => [])
+    ]);
+    OI.data = { bn: (bn || []).map(x => [Math.floor(x.timestamp / 1000), +x.sumOpenInterestValue]).sort((a, b) => a[0] - b[0]),
+                by: (by || []).map(x => [Math.floor(+x.timestamp / 1000), +x.openInterest]).sort((a, b) => a[0] - b[0]) };
+    OI.key = k; OI.at = Date.now();
+  } catch {}
+  OI.busy = false; if (perpBase(state.sym) === base && state.tf === tf) panesApply();
+}
+function oiSeries(){
+  const D = OI.data; if (!D || OI.key !== perpBase(state.sym) + '|' + state.tf || !D.bn.length) return [];
+  const start = Math.max(D.bn[0][0], D.by.length ? D.by[0][0] : 0); let i = 0, j = 0, vb = null, vy = null; const out = [];
+  for (const b of bars){
+    const u = b.time - TZ;
+    while (i < D.bn.length && D.bn[i][0] <= u) vb = D.bn[i++][1];
+    while (j < D.by.length && D.by[j][0] <= u) vy = D.by[j++][1];
+    if (u < start || vb == null) { out.push({ time: b.time }); continue; }
+    out.push({ time: b.time, value: vb + (vy != null ? vy * b.close : 0) });
+  }
+  return out;
+}
+// Liquidaciones: [hora UTC s, USD, 1 = se liquidó un largo / 0 = un corto]
+const LQ = { base: null, ev: [], socks: [], ctVal: 1, saveT: 0 };
+const lqKey = b => 'mt.liq.' + b;
+function lqAdd(t, usd, long){
+  if (!(usd > 0)) return; LQ.ev.push([t, usd, long ? 1 : 0]);
+  clearTimeout(LQ.saveT); LQ.saveT = setTimeout(() => { const lim = Date.now() / 1000 - 7 * 86400; LQ.ev = LQ.ev.filter(e => e[0] > lim).slice(-20000); try { localStorage.setItem(lqKey(LQ.base), JSON.stringify(LQ.ev)); } catch {} }, 3000);
+  if (ind.showLiqA){ clearTimeout(LQ.drawT); LQ.drawT = setTimeout(panesApply, 800); }
+}
+function lqStop(){ LQ.socks.forEach(w => { try { w.onclose = null; clearInterval(w._p); w.close(); } catch {} }); LQ.socks = []; }
+async function lqStart(base){
+  lqStop(); LQ.base = base; try { LQ.ev = JSON.parse(localStorage.getItem(lqKey(base)) || '[]'); } catch { LQ.ev = []; }
+  const sym = base + 'USDT', okId = base + '-USDT-SWAP';
+  const seen = new Set(LQ.ev.map(e => e[0] + '|' + e[1].toFixed(2)));
+  const add = (t, usd, long) => { const id = t + '|' + usd.toFixed(2); if (seen.has(id)) return; seen.add(id); lqAdd(t, usd, long); };
+  try { const j = await getJSON('https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=' + okId); LQ.ctVal = +(j.data && j.data[0] && j.data[0].ctVal) || 1; } catch {}
+  // lo último que guarda OKX (unas páginas hacia atrás)
+  try {
+    let after = '';
+    for (let p = 0; p < 6; p++){
+      const j = await getJSON('https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&uly=' + base + '-USDT&state=filled&limit=100' + (after ? '&after=' + after : ''));
+      const d = (j.data && j.data[0] && j.data[0].details) || []; if (!d.length) break;
+      d.forEach(x => add(Math.floor(+x.ts / 1000), +x.sz * LQ.ctVal * +x.bkPx, x.posSide === 'long' || (x.posSide !== 'short' && x.side === 'sell')));
+      after = d[d.length - 1].ts; if (d.length < 100) break;
+    }
+  } catch {}
+  if (LQ.base !== base) return;
+  const open = (url, onOpen, onMsg, ping) => {
+    const w = new WebSocket(url); LQ.socks.push(w);
+    w.onopen = () => { onOpen && onOpen(w); if (ping) w._p = setInterval(() => { try { w.send(ping); } catch {} }, 20000); };
+    w.onmessage = e => { try { onMsg(JSON.parse(e.data)); } catch {} };
+    w.onclose = () => { clearInterval(w._p); if (LQ.base === base && ind.showLiqA) setTimeout(() => { if (LQ.base === base && LQ.socks.includes(w)){ LQ.socks = LQ.socks.filter(x => x !== w); open(url, onOpen, onMsg, ping); } }, 5000); };
+  };
+  open('wss://fstream.binance.com/ws/' + sym.toLowerCase() + '@forceOrder', null, m => { const o = m.o; if (o) add(Math.floor(o.T / 1000), +o.q * +(o.ap || o.p), o.S === 'SELL'); });
+  open('wss://stream.bybit.com/v5/public/linear', w => w.send(JSON.stringify({ op: 'subscribe', args: ['allLiquidation.' + sym] })),
+    m => (m.data || []).forEach(x => add(Math.floor(+x.T / 1000), +x.v * +x.p, x.S === 'Buy')), JSON.stringify({ op: 'ping' }));
+  open('wss://ws.okx.com:8443/ws/v5/public', w => w.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'liquidation-orders', instType: 'SWAP' }] })),
+    m => (m.data || []).forEach(r => { if (r.instId !== okId) return; (r.details || []).forEach(x => add(Math.floor(+x.ts / 1000), +x.sz * LQ.ctVal * +x.bkPx, x.posSide === 'long' || (x.posSide !== 'short' && x.side === 'sell'))); }), 'ping');
+}
+function lqSeries(){
+  if (!bars.length || !LQ.ev.length) return [];
+  const map = new Map();
+  for (const [t, usd, long] of LQ.ev){ const bt = bucketStart(t, state.tf) + TZ; const v = map.get(bt) || [0, 0]; v[long ? 0 : 1] += usd; map.set(bt, v); }
+  return bars.map(b => { const v = map.get(b.time); if (!v) return { time: b.time };
+    // barra hacia arriba (verde): se liquidaron cortos · hacia abajo (roja): se liquidaron largos; manda el lado más grande
+    return v[1] >= v[0] ? { time: b.time, value: v[1], color: '#26a69a' } : { time: b.time, value: -v[0], color: '#ef5350' }; });
+}
 /* Paneles de abajo: squeeze y RSI se apilan debajo de las velas */
 let paneInfo = [], mainFrac = 1;
 function panesApply(){
@@ -4852,9 +4938,15 @@ function panesApply(){
     rsiMa.setData(bars.map((b, i) => isNaN(r.m[i]) ? { time: b.time } : { time: b.time, value: r.m[i] }));
     [[ind.rsiOb, 2], [50, 1], [ind.rsiOs, 2]].forEach(([p, st]) => rsiLevels.push(rsiLine.createPriceLine({ price: p, color: '#787b86', lineWidth: 1, lineStyle: st, axisLabelVisible: false, title: '' })));
   } else { rsiLine.setData([]); rsiMa.setData([]); }
+  const base = perpBase(state.sym), showO = ind.showOi && on && !!base, showL = ind.showLiqA && on && !!base;
+  oiLine.applyOptions({ visible: showO }); liqHist.applyOptions({ visible: showL });
+  if (showO){ oiLine.setData(oiSeries()); oiLoad(); } else oiLine.setData([]);
+  if (showL){ if (LQ.base !== base) lqStart(base); liqHist.setData(lqSeries()); } else { liqHist.setData([]); if (LQ.base){ lqStop(); LQ.base = null; } }
   const panes = [];
   if (showS) panes.push({ id: 'sqz', key: 'sqzH', h: ind.sqzH / 100, name: 'SQZMOM ' + ind.sqzLen + ' ' + ind.sqzMultKC });
   if (showR) panes.push({ id: 'rsi', key: 'rsiH', h: ind.rsiH / 100, name: 'RSI ' + ind.rsiLen });
+  if (showO) panes.push({ id: 'oi', key: 'oiH', h: (ind.oiH || 18) / 100, name: 'Open interest ' + base + ' (Binance + Bybit, USD)' });
+  if (showL){ const L = LQ.ev.length ? Math.round((Date.now() / 1000 - Math.min(...LQ.ev.map(e => e[0]))) / 3600) : 0; panes.push({ id: 'liqa', key: 'liqH', h: (ind.liqH || 16) / 100, name: 'Liquidaciones ' + base + ' (Binance + Bybit + OKX) · verde: cortos · rojo: largos' + (L ? ' · historial de ' + (L >= 48 ? Math.round(L / 24) + ' días' : L + ' h') : '') }); }
   let bottom = 0; paneInfo = [];
   for (let i = panes.length - 1; i >= 0; i--){
     const p = panes[i];
@@ -4865,7 +4957,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -5211,6 +5303,8 @@ $('togPaa').onclick = () => indToggle(() => ind.showAnual = !ind.showAnual);
 $('togBtc').onclick = () => indToggle(() => ind.showBtc = !ind.showBtc);
 $('togSqz').onclick = () => indToggle(() => ind.showSqz = !ind.showSqz);
 $('togRsi').onclick = () => indToggle(() => ind.showRsi = !ind.showRsi);
+$('togOi').onclick = () => indToggle(() => ind.showOi = !ind.showOi);
+$('togLiqA').onclick = () => indToggle(() => ind.showLiqA = !ind.showLiqA);
 $('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
 $('togEw').onclick = () => indToggle(() => ind.showEw = !ind.showEw);
 $('togPappe').onclick = () => indToggle(() => ind.showPappe = !ind.showPappe);
@@ -5881,7 +5975,7 @@ if (window.visualViewport){
   visualViewport.addEventListener('resize', chk); chk();
 }
 /* Menús desplegables "Indicadores" y "Trades" */
-for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togLiq', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => { const r = btn.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + 'px'; menu.style.left = Math.max(6, Math.min(r.left, innerWidth - 186)) + 'px'; };
   const setOpen = o => { dd.classList.toggle('open', o); btn.setAttribute('aria-expanded', o); if (o) place(); };
