@@ -553,7 +553,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <span id="trDD" class="indDD"><button id="togTrDD" class="ghost tog" title="Trades míos, Trades ZS y Swing" aria-haspopup="true" aria-expanded="false">Trades <span class="ddc">▾</span></button>
   <div id="trMenu" class="indMenu" role="menu">
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades míos</button>
-  <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
+  <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (5 y 15 min), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
   </div></span>
   <span class="sepv"></span>
@@ -1532,7 +1532,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 03:30';
+const APP_VER = '22/12/2026 03:50';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3536,7 +3536,7 @@ const IND_SCHEMA = [
     ['liqSweep', 'bool', true, 'Borrar la zona cuando el precio pasa por ella'], ['liqOpacity', 'num', 0.85, 'Intensidad (0,1 a 1)', 0.1, 1]
   ]},
   { sec: 'Trades ZS (pivotes de EMA y Pivotes)', f: [
-    ['showZt', 'bool', false, 'Mostrar trades ZS'], ['zt5', 'bool', true, 'Solo en 5 minutos'],
+    ['showZt', 'bool', false, 'Mostrar trades ZS'], ['zt5', 'bool', true, 'Solo en 5 y 15 minutos'],
     ['ztSl', 'num', 0.01, 'Stop: % por debajo del suelo / por encima del techo', 0, 5, 0.01],
     ['ztTp', 'num', 1.7, 'Objetivo: veces el riesgo (R)', 0.2, 20, 0.1],
     ['ztBe', 'num', 1, 'Break even: al ir +N R a favor el stop pasa a la entrada (0 = no)', 0, 20, 0.1],
@@ -3729,7 +3729,7 @@ function calcRsi(){
 let ztCache = { key: '', res: null }, ztSeen = null;
 function ztCalc(){
   if (!indRes || !indRes.allMarks || !bars.length) return null;
-  if (ind.zt5 && state.tf !== '5m') return null;
+  if (ind.zt5 && state.tf !== '5m' && state.tf !== '15m') return null;   // mismo sistema en 5m y en 15m: cada temporalidad calcula sus propios trades
   const n = bars.length, last = bars[n - 1];
   const key = [state.sym, state.tf, n, bars[0].time, last.time, last.close, last.high, last.low, indRes.allMarks.length, (indRes.touchMarks || []).length, (indRes.dispMarks || []).map(m => m.i).join(','), ind.ztSl, ind.ztTp, ind.ztBe, ind.ztCancel, ind.ztLong, ind.ztShort, ind.ztTrend, ind.ztAge, ind.ztTouch, ind.ztTouchM, ind.ztMaxSl, ind.emaLen, ind.zsLen].join('|');
   if (ztCache.key === key) return ztCache.res;
@@ -3798,7 +3798,7 @@ function ztDraw(pw){
     ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 6) : ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
     lines.forEach(([t, c], k) => { ctx.fillStyle = c || css('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 8, y + 12 + k * 16); });
   };
-  if (!R){ if (ind.ztStats) box([['Trades ZS: solo en 5 minutos (cambialo en los ajustes).', css('--muted')]], 8, y0); return; }
+  if (!R){ if (ind.ztStats) box([['Trades ZS: solo en 5 y 15 minutos (cambialo en los ajustes).', css('--muted')]], 8, y0); return; }
   const cL = ind.ztColL, cS = ind.ztColS, bw = Math.max(4, (X(bars.length - 1) - X(Math.max(0, bars.length - 11))) / 10);
   const list = ind.ztLast > 0 ? R.list.slice(-ind.ztLast) : R.list;
   ctx.save(); ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
@@ -3837,7 +3837,7 @@ function ztDraw(pw){
   ctx.restore();
   if (ind.ztStats){
     const S = R.stats, pf = S.pf === Infinity ? '∞' : S.pf.toFixed(2);
-    const L = [['Trades ZS 5m · ' + S.n + ' cerrados en el historial']];
+    const L = [['Trades ZS ' + state.tf + ' · ' + S.n + ' cerrados en el historial']];
     if (S.n) L.push(['Ganadores ' + Math.round(S.win * 100) + '% · BE ' + S.be + ' · Total ' + (S.tot >= 0 ? '+' : '') + S.tot.toFixed(1) + 'R · Factor ' + pf, S.tot >= 0 ? cL : cS], ['Peor racha: ' + S.worst + ' pérdidas · Canceladas: ' + S.canc + ' · Anulados (stop > ' + ind.ztMaxSl + ' %): ' + S.annulled + ' · Bloqueados: ' + (S.blocked || 0), css('--muted')]);
     L.push([S.open + ' abiertos · ' + S.pend + ' órdenes esperando', css('--muted')]);
     box(L, 8, y0);
@@ -5932,7 +5932,7 @@ Reglas importantes:
 - Nunca cambies sus reglas ni los parámetros de sus indicadores o estrategias por tu cuenta. Si pregunta qué mejorar, proponé y explicá, pero no lo apliques.
 - Elliott: dá un conteo concreto justificado con las reglas (onda 2 no pasa el origen de la 1, la 3 nunca es la más corta, la 4 no entra en la 1, en triángulos cada onda respeta su límite, etc.). Discutí sus conteos con argumentos en vez de darle la razón. No plantees escenarios que los datos ya descartan. Siempre decí dónde se invalida el conteo y qué lo confirmaría.
 - Si pregunta qué harías en un trade, explicá entrada, stop y objetivo con el razonamiento técnico, aclarando que la decisión es suya.
-- Su estrategia Trades ZS (5 minutos): escudos del indicador "EMA y Pivotes ZS" (EMA 12, tramos de 400 minutos desde las 00:00 UTC; escudo cuando la vela cierra del otro lado de la EMA entre 1 y 12 velas después de tocar el techo o suelo del tramo, sin otro escudo del mismo color en 12 velas). Entrada con orden límite en el precio de la EMA de la vela del escudo; stop 0,01 % detrás del techo o suelo; objetivo 1,7R; stop a break even en 1R; la orden se cancela si el precio llega a 1,5R sin entrar; se anula si el stop pasa el 1 %; un escudo contrario cancela la orden pendiente; tras una cancelación por 1,5R se ignoran 2 horas los escudos del lado contrario. En el historial el indicador repinta: los escudos que se ven ahí son mejores que los que se ven en vivo.
+- Su estrategia Trades ZS (5 y 15 minutos, cada temporalidad con sus propios trades): escudos del indicador "EMA y Pivotes ZS" (EMA 12, tramos de 400 minutos desde las 00:00 UTC; escudo cuando la vela cierra del otro lado de la EMA entre 1 y 12 velas después de tocar el techo o suelo del tramo, sin otro escudo del mismo color en 12 velas). Entrada con orden límite en el precio de la EMA de la vela del escudo; stop 0,01 % detrás del techo o suelo; objetivo 1,7R; stop a break even en 1R; la orden se cancela si el precio llega a 1,5R sin entrar; se anula si el stop pasa el 1 %; un escudo contrario cancela la orden pendiente; tras una cancelación por 1,5R se ignoran 2 horas los escudos del lado contrario. En el historial el indicador repinta: los escudos que se ven ahí son mejores que los que se ven en vivo.
 - Si algo no lo sabés o no está en los datos, decilo.`;
 const AI_TOOLS = [
   { name: 'cambiar_activo', description: 'Cambia el activo del gráfico. Usá el nombre como aparece en la lista (ej. BTCUSDT, ETHUSDT, BTCUSD de Bitstamp).', input_schema: { type: 'object', properties: { simbolo: { type: 'string' } }, required: ['simbolo'] } },
