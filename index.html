@@ -913,7 +913,7 @@ if (PANE && localStorage.getItem('mt.state.p' + PANE) == null){
 if (PANE) document.body.classList.add('embed');
 
 /* ---------- Sincronización entre dispositivos: los datos viajan a un archivo en un repositorio privado de GitHub ---------- */
-const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.tdKey' || k === 'mt.fhKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
+const SYNC_SKIP = k => k === 'mt.aiKey' || k === 'mt.fxAt' || k === 'mt.fxQ' || k === 'mt.tdKey' || k === 'mt.fhKey' || k === 'mt.aiKeyG' || k === 'mt.aiChat' || k === 'mt.sync' || k === 'mt.init' || k === 'mt.layout' || k === 'mt.favPos' || k === 'mt.sideClosed' || k === 'mt.syncX' || k === 'mt.syncSym' || k === 'mt.shareH' || k === 'mt.fngCache' || /\.p\d$/.test(k);
 const Sync = (() => {
   let cfg = null; try { if (!VIEW) cfg = JSON.parse(localStorage.getItem('mt.sync')); } catch {}
   let timer = null, busy = false, again = false, status = cfg ? 'idle' : 'off', msg = '', tries = 0;
@@ -1210,7 +1210,8 @@ const FH = {
     };
   }
 };
-const FX_AT = {}, FX_Q = {};
+// cotizaciones de divisas y metales: se guardan en este equipo para pedirlas como mucho una vez por hora, aunque se recargue la página
+const FX_AT = LS.get('mt.fxAt', {}), FX_Q = LS.get('mt.fxQ', {});
 P.stock = {
   key: 'stock', name: 'Twelve Data',
   noAutoOlder: true,   // cada pedido gasta crédito: más historial solo al llegar al borde a mano
@@ -1222,7 +1223,8 @@ P.stock = {
     const j = await getJSON('https://api.twelvedata.com/time_series?' + params + '&timezone=UTC&order=asc&apikey=' + encodeURIComponent(k));
     if (j.status === 'error'){
       const m = String(j.message || '');
-      throw new Error(/credits|limit/i.test(m) ? 'Twelve Data: se usaron los créditos de este minuto o del día; probá en un rato. ' : /symbol|not found|invalid/i.test(m) ? 'Twelve Data no tiene esa acción. ' : 'Twelve Data: ' + m + ' ');
+      if (/credits|limit/i.test(m)){ const e = new Error(/day|daily/i.test(m) ? 'Twelve Data: se usaron las 800 consultas de hoy; vuelve a andar mañana. ' : 'Twelve Data: se usaron las 8 consultas de este minuto; reintento en un minuto. '); e.rate = !/day|daily/i.test(m); throw e; }
+      throw new Error(/credits|limit/i.test(m) ? '' : /symbol|not found|invalid/i.test(m) ? 'Twelve Data no tiene esa acción. ' : 'Twelve Data: ' + m + ' ');
     }
     return (j.values || []).map(v => ({ time: Date.parse(v.datetime.replace(' ', 'T') + (v.datetime.length > 10 ? 'Z' : 'T00:00:00Z')) / 1000 + TZ, open: +v.open, high: +v.high, low: +v.low, close: +v.close, volume: +(v.volume || 0) }));
   },
@@ -1271,13 +1273,15 @@ P.stock = {
       const key = stKey('mt.tdKey'), need = fx.filter(s => !(FX_AT[s] > Date.now() - 3500e3));   // cada una, como mucho una vez por hora
       fx.forEach(s => { if (FX_Q[s] && alive) onTick(s, FX_Q[s].c, FX_Q[s].o); });
       if (!need.length || !key) return;
-      need.forEach(s => FX_AT[s] = Date.now());
+      need.forEach(s => FX_AT[s] = Date.now()); try { LS.set('mt.fxAt', FX_AT); } catch {}
       try {
         const j = await getJSON('https://api.twelvedata.com/quote?symbol=' + encodeURIComponent(need.map(s => self.tk(s)).join(',')) + '&apikey=' + encodeURIComponent(key));
         need.forEach(s => { const q = need.length > 1 ? j[self.tk(s)] : j; if (q && q.close){ FX_Q[s] = { c: +q.close, o: +q.previous_close || +q.open }; if (alive) onTick(s, FX_Q[s].c, FX_Q[s].o); } });
+        try { LS.set('mt.fxQ', FX_Q); } catch {}
       } catch {}
     };
-    pollFx(); const ivFx = fx.length ? setInterval(pollFx, 3600e3) : null;
+    fx.forEach(s => { if (FX_Q[s]) onTick(s, FX_Q[s].c, FX_Q[s].o); });
+    const t0Fx = fx.length ? setTimeout(pollFx, 75000) : null, ivFx = fx.length ? setInterval(pollFx, 3600e3) : null;
     const poll = async () => {
       if (!k) return;
       for (const s of syms.filter(x => !self.isFx(x))){
@@ -1286,7 +1290,7 @@ P.stock = {
       }
     };
     poll(); const iv = setInterval(poll, Math.max(30000, syms.filter(x => !self.isFx(x)).length * 2500));
-    return { close(){ alive = false; clearInterval(iv); clearInterval(ivFx); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
+    return { close(){ alive = false; clearInterval(iv); clearInterval(ivFx); clearTimeout(t0Fx); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
   }
 };
 const provFor = s => isBS(s) ? P.bitstamp : isST(s) ? P.stock : prov;
@@ -1527,7 +1531,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:55';
+const APP_VER = '22/12/2026 03:10';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1575,6 +1579,8 @@ async function load(retry){
     bars = b;
   } catch (e) {
     if (seq !== loadSeq) return;
+    if (e.rate){ setStatus(e.message.trim()); setTimeout(() => { if (seq === loadSeq) load(true); }, 61000); return; }   // límite por minuto de Twelve Data: se espera un minuto
+    if (/Twelve Data/.test(e.message || '')){ setStatus(dispName(sym) + ': ' + e.message.trim()); return; }
     if (loadTries < 3){ loadTries++; setStatus('Reintentando ' + dispName(sym) + '… (' + loadTries + ')'); setTimeout(() => { if (seq === loadSeq) load(true); }, 1200 * loadTries); return; }
     setStatus('No se pudieron cargar los datos de ' + sym + '. Detalle: ' + (e.message || 'error desconocido') + ' Si tienes un bloqueador de anuncios, una VPN o un antivirus con protección web, prueba a desactivarlo para esta página.');
     return;
