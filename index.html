@@ -1389,6 +1389,14 @@ if (!LS.get('mt.stkOneSec', false)){   // todas las acciones en una sola secció
   groups.forEach(g => { g.syms = g.syms.filter(x => !drop.includes(x)); });
   LS.set('mt.groups', groups); LS.set('mt.stkOneSec', true);
 }
+if (!LS.get('mt.criptoOne', false)){   // «Mi lista» y «Cripto» juntas, en una sola sección «Cripto»
+  groups.forEach(g => {
+    const i = g.syms.indexOf('§Mi lista'), j = g.syms.indexOf('§Cripto');
+    if (i >= 0 && j >= 0){ g.syms = g.syms.filter(x => x !== '§Cripto'); g.syms[g.syms.indexOf('§Mi lista')] = '§Cripto'; }
+    else if (i >= 0) g.syms[i] = '§Cripto';
+  });
+  LS.set('mt.groups', groups); LS.set('mt.criptoOne', true);
+}
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
 const watchSyms = () => watch.filter(x => !isSec(x));
@@ -1519,7 +1527,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 02:45';
+const APP_VER = '22/12/2026 02:55';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
