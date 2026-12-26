@@ -227,6 +227,9 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 /* celular: el pellizco agranda solo el gráfico, nunca la página */
 html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #chart,#chart *{touch-action:none}
+#tvBox{position:absolute;inset:0;z-index:30;background:var(--bg)}
+#tvBox[hidden]{display:none}
+#tvBox iframe{width:100%;height:100%;border:0;display:block}
 #zoomReset{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;padding:10px 16px;border-radius:999px;border:1px solid var(--accent);background:var(--surface);color:var(--accent);font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 #zoomReset[hidden]{display:none}
 @media (max-width:820px){input,select,textarea{font-size:16px!important}}
@@ -621,6 +624,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
     <canvas id="heat"></canvas>
     <div id="chart"></div>
     <canvas id="overlay"></canvas>
+    <div id="tvBox" hidden></div>
     <div id="viewBar" hidden></div>
     <div id="fng" hidden title="Índice de miedo y codicia cripto (alternative.me). Tocá para ver la página de CoinMarketCap."></div>
     <div id="hint" hidden></div>
@@ -1131,10 +1135,12 @@ const BS = 'BITSTAMP:';
 const isBS = s => s.startsWith(BS);
 const ST = 'ACC:';   // acciones, por ejemplo ACC:AAPL
 const isST = s => s.startsWith(ST);
+const TVW = 'TV:';   // gráfico de TradingView incrustado, por ejemplo TV:OANDA:XAUUSD (sin dibujos ni indicadores de Mi Terminal)
+const isTV = s => s.startsWith(TVW);
 const FU = 'FUT:';   // futuros perpetuos de Binance (USDT), por ejemplo FUT:XAUUSDT (oro)
 const isFU = s => s.startsWith(FU);
-const isEx = s => isBS(s) || isST(s) || isFU(s);   // activos que no son de Binance contado/OKX
-const dispName = s => isBS(s) ? s.slice(BS.length) : isST(s) ? s.slice(ST.length) : isFU(s) ? s.slice(FU.length) : s;
+const isEx = s => isBS(s) || isST(s) || isFU(s) || isTV(s);   // activos que no son de Binance contado/OKX
+const dispName = s => isTV(s) ? s.slice(TVW.length).split(':').pop() : isBS(s) ? s.slice(BS.length) : isST(s) ? s.slice(ST.length) : isFU(s) ? s.slice(FU.length) : s;
 const BS_STEP = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200, '1d': 86400, '3d': 259200 };
 // Inicio (en segundos UTC) de la vela que contiene el momento u, para cualquier temporalidad
 function bucketStart(u, tf){
@@ -1427,6 +1433,15 @@ if (!LS.get('mt.fuGold', false)){   // futuros perpetuos de oro y plata de Binan
   }
   LS.set('mt.fuGold', true);
 }
+if (!LS.get('mt.tvGold', false)){   // oro en vivo con el gráfico de TradingView
+  const g = groups[gIdx] || groups[0];
+  if (g && !g.syms.includes('TV:OANDA:XAUUSD')){
+    const i = g.syms.indexOf('§Divisas y metales');
+    if (i >= 0) g.syms.splice(i + 1, 0, 'TV:OANDA:XAUUSD', 'TV:TVC:GOLD'); else g.syms.push('TV:OANDA:XAUUSD', 'TV:TVC:GOLD');
+    LS.set('mt.groups', groups);
+  }
+  LS.set('mt.tvGold', true);
+}
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
 const watchSyms = () => watch.filter(x => !isSec(x));
@@ -1557,7 +1572,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '26/12/2026 10:45';
+const APP_VER = '26/12/2026 11:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1591,6 +1606,8 @@ let loadSeq = 0, loadTries = 0, loadWatch = null;
 const cleanBars = b => { const m = new Map(); (b || []).forEach(x => { if (x && isFinite(x.time) && isFinite(x.close)) m.set(x.time, x); }); return [...m.values()].sort((a, c) => a.time - c.time); };
 async function load(retry){
   if (replay) rpStop();
+  if (isTV(state.sym)){ ++loadSeq; tvShow(); return; }   // gráfico de TradingView: no se piden velas
+  tvHide();
   const { sym, tf } = state, seq = ++loadSeq;
   if (!retry){ loadTries = 0; if (bars.length) rememberView(); }
   dlog('Pidiendo ' + dispName(sym) + ' ' + tf + (retry ? ' (reintento ' + loadTries + ')' : ''));
@@ -1635,9 +1652,23 @@ async function load(retry){
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !bars.length) load(); });
 $('status').addEventListener('click', () => load());
 
+// gráfico de TradingView incrustado (OANDA:XAUUSD, TVC:GOLD…): se ve en vivo, con las herramientas de TradingView
+const TV_INT = { '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '2h': '120', '4h': '240', '1d': 'D', '1w': 'W', '1M': 'M' };
+let tvCur = '';
+function tvShow(){
+  const box = $('tvBox'), sym = state.sym.slice(TVW.length), iv = TV_INT[state.tf] || '60';
+  const light = document.documentElement.classList.contains('light') || document.body.classList.contains('light');
+  const url = 'https://s.tradingview.com/widgetembed/?symbol=' + encodeURIComponent(sym) + '&interval=' + iv + '&hidesidetoolbar=0&symboledit=0&saveimage=0&withdateranges=1&style=1&theme=' + (light ? 'light' : 'dark') + '&timezone=Europe%2FBerlin&locale=es';
+  if (tvCur !== url){ box.innerHTML = ''; const f = document.createElement('iframe'); f.src = url; f.title = 'Gráfico de TradingView ' + sym; f.setAttribute('allowfullscreen', ''); box.appendChild(f); tvCur = url; }
+  box.hidden = false; $('symPrice').textContent = ''; $('symChg').textContent = 'en vivo en TradingView';
+  try { updateHeader(); renderWatch(); } catch {}
+  setStatus('');
+}
+function tvHide(){ const box = $('tvBox'); if (!box.hidden){ box.hidden = true; box.innerHTML = ''; tvCur = ''; } }
 function openKline(){
-  if (klineWs){ klineWs.onclose = null; klineWs.close(); }
+  if (klineWs){ klineWs.onclose = null; klineWs.close(); klineWs = null; }
   const { sym, tf } = state;
+  if (isTV(sym)) return;
   const ws = provFor(sym).klineWS(sym, tf, b => {
     if (sym !== state.sym || tf !== state.tf) return;
     if (replay){   // en repetición, las velas en vivo se guardan aparte sin tocar el gráfico
@@ -1685,7 +1716,7 @@ function openTicker(){
 let hdrLast = { sym: '', p: null };
 function updateHeader(){
   const s = state.sym, L = last[s];
-  $('symName').textContent = isFU(s) ? dispName(s) + ' · Futuro Binance' : isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
+  $('symName').textContent = isTV(s) ? s.slice(TVW.length) + ' · TradingView' : isFU(s) ? dispName(s) + ' · Futuro Binance' : isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
   $('symName').className = isBS(s) ? 'bs' : '';
   const p = L ? L.c : bars.at(-1)?.close;
   if (p == null) return;
@@ -1756,6 +1787,7 @@ function watchRow(s){
     li.innerHTML = '<span class="n"></span><span class="p">—</span><span class="c"></span><button class="x" title="Quitar">×</button>';
     li.querySelector('.n').textContent = dispName(s);
     if (isBS(s)){ li.classList.add('bs'); li.title = dispName(s) + ' de Bitstamp'; }
+    if (isTV(s)){ li.title = s.slice(TVW.length) + ' · gráfico de TradingView en vivo (sin dibujos ni indicadores de Mi Terminal)'; }
     if (isFU(s)){ li.title = dispName(s) + ' · futuro perpetuo de Binance'; }
     if (isST(s)){ li.classList.add('st'); li.title = 'Acción ' + dispName(s) + ' (Twelve Data)'; }
     li.onclick = () => selectSym(s);
@@ -6148,7 +6180,7 @@ function shRender(){
   shares = LS.get('mt.shares', {});
   const sh = shares[shKey()];
   $('shWhat').textContent = 'Este gráfico: ' + dispName(state.sym) + ' en ' + shTfName(state.tf) + '.';
-  const noShare = isST(state.sym) && !sh;   // acciones y divisas no se comparten: gastarían tus consultas de Twelve Data
+  const noShare = (isST(state.sym) || isTV(state.sym)) && !sh;   // acciones y divisas no se comparten: gastarían tus consultas de Twelve Data
   $('shNone').hidden = !!sh || noShare; $('shOn').hidden = !sh;
   if (noShare){ $('shStatus').textContent = 'Los gráficos de acciones, divisas y metales no se pueden compartir (usan tus consultas de Twelve Data). Compartí un gráfico de cripto.'; }
   if (sh) $('shUrl').value = shUrl(sh);
