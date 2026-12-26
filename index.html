@@ -1131,8 +1131,10 @@ const BS = 'BITSTAMP:';
 const isBS = s => s.startsWith(BS);
 const ST = 'ACC:';   // acciones, por ejemplo ACC:AAPL
 const isST = s => s.startsWith(ST);
-const isEx = s => isBS(s) || isST(s);   // activos que no son de Binance/OKX
-const dispName = s => isBS(s) ? s.slice(BS.length) : isST(s) ? s.slice(ST.length) : s;
+const FU = 'FUT:';   // futuros perpetuos de Binance (USDT), por ejemplo FUT:XAUUSDT (oro)
+const isFU = s => s.startsWith(FU);
+const isEx = s => isBS(s) || isST(s) || isFU(s);   // activos que no son de Binance contado/OKX
+const dispName = s => isBS(s) ? s.slice(BS.length) : isST(s) ? s.slice(ST.length) : isFU(s) ? s.slice(FU.length) : s;
 const BS_STEP = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200, '1d': 86400, '3d': 259200 };
 // Inicio (en segundos UTC) de la vela que contiene el momento u, para cualquier temporalidad
 function bucketStart(u, tf){
@@ -1298,15 +1300,25 @@ P.stock = {
     return { close(){ alive = false; clearInterval(iv); clearInterval(ivFx); clearTimeout(t0Fx); unsubs.forEach(u => u()); }, set onclose(f){}, get onclose(){ return null; } };
   }
 };
-const provFor = s => isBS(s) ? P.bitstamp : isST(s) ? P.stock : prov;
+P.bfut = {
+  key: 'bfut', name: 'Binance Futuros', base: 'https://fapi.binance.com/fapi/v1', ws: 'wss://fstream.binance.com',
+  tk: s => dispName(s),
+  async klines(sym, tf){ const raw = await getJSON(`${this.base}/klines?symbol=${this.tk(sym)}&interval=${tf}&limit=1500`); return raw.map(mkBar); },
+  async exists(sym){ try { await getJSON(`${this.base}/ticker/price?symbol=${this.tk(sym)}`); return true; } catch { return false; } },
+  async older(sym, tf, beforeMs){ const raw = await getJSON(`${this.base}/klines?symbol=${this.tk(sym)}&interval=${tf}&limit=1500&endTime=${beforeMs - 1}`); return raw.map(mkBar); },
+  klineWS(sym, tf, onBar){ const ws = new WebSocket(`${this.ws}/ws/${this.tk(sym).toLowerCase()}@kline_${tf}`); ws.onmessage = e => { const k = JSON.parse(e.data).k; if (k) onBar(mkBar([k.t, k.o, k.h, k.l, k.c, k.v])); }; return ws; },
+  tickerWS(syms, onTick){ const ws = new WebSocket(`${this.ws}/stream?streams=${syms.map(s => this.tk(s).toLowerCase() + '@miniTicker').join('/')}`); ws.onmessage = e => { const d = JSON.parse(e.data).data; if (d) onTick(FU + d.s, +d.c, +d.o); }; return ws; }
+};
+const provFor = s => isBS(s) ? P.bitstamp : isST(s) ? P.stock : isFU(s) ? P.bfut : prov;
 const isBTC = s => /^BTC/.test(dispName(s));
 let prov = P[LS.get('mt.prov', 'binance')] || P.binance;
-if (prov === P.bitstamp || prov === P.stock) prov = P.binance;
+if (prov === P.bitstamp || prov === P.stock || prov === P.bfut) prov = P.binance;
 async function fetchBars(sym, tf){
   lastErr = '';
   if (isBS(sym)){ const b = await P.bitstamp.klines(sym, tf); if (!b.length) throw new Error('Bitstamp no devolvió velas para ' + dispName(sym) + '. '); return b; }
+  if (isFU(sym)){ const b = await P.bfut.klines(sym, tf); if (!b.length) throw new Error('Binance Futuros no devolvió velas para ' + dispName(sym) + '. '); return b; }
   if (isST(sym)){ const b = await P.stock.klines(sym, tf); if (!b.length) throw new Error('Twelve Data no devolvió velas para ' + dispName(sym) + '. '); return b; }
-  const order = [prov, ...Object.values(P).filter(p => p !== prov && p !== P.bitstamp && p !== P.stock)];
+  const order = [prov, ...Object.values(P).filter(p => p !== prov && p !== P.bitstamp && p !== P.stock && p !== P.bfut)];
   for (const p of order){
     try {
       const b = await p.klines(sym, tf);
@@ -1405,6 +1417,15 @@ if (!LS.get('mt.criptoOne', false)){   // «Mi lista» y «Cripto» juntas, en u
     else if (i >= 0) g.syms[i] = '§Cripto';
   });
   LS.set('mt.groups', groups); LS.set('mt.criptoOne', true);
+}
+if (!LS.get('mt.fuGold', false)){   // futuros perpetuos de oro y plata de Binance, en la sección «Divisas y metales»
+  const g = groups[gIdx] || groups[0];
+  if (g && !g.syms.includes('FUT:XAUUSDT')){
+    const i = g.syms.indexOf('§Divisas y metales');
+    if (i >= 0) g.syms.splice(i + 1, 0, 'FUT:XAUUSDT', 'FUT:XAGUSDT'); else g.syms.push('§Futuros', 'FUT:XAUUSDT', 'FUT:XAGUSDT');
+    LS.set('mt.groups', groups);
+  }
+  LS.set('mt.fuGold', true);
 }
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
@@ -1536,7 +1557,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '22/12/2026 05:10';
+const APP_VER = '26/12/2026 10:45';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1638,11 +1659,12 @@ function openKline(){
   ws.onclose = () => { if (klineWs === ws) setTimeout(() => { if (klineWs === ws) openKline(); }, 3000); };
 }
 
-let bsTick = null, stTick = null;
+let bsTick = null, stTick = null, fuTick = null;
 function openTicker(){
   if (tickWs){ tickWs.onclose = null; tickWs.close(); }
   if (bsTick){ bsTick.close(); bsTick = null; }
   if (stTick){ stTick.close(); stTick = null; }
+  if (fuTick){ fuTick.close(); fuTick = null; }
   const all = [...new Set([...watchSyms(), state.sym, ...alerts.filter(a => a.active).map(a => a.sym)])];
   const onTick = (s, c, o) => {
     last[s] = { c, o };
@@ -1653,6 +1675,7 @@ function openTicker(){
   const bs = all.filter(isBS), st = all.filter(isST), syms = all.filter(s => !isEx(s));
   if (bs.length) bsTick = P.bitstamp.tickerWS(bs, onTick);
   if (st.length) stTick = P.stock.tickerWS(st, onTick);
+  const fu = all.filter(isFU); if (fu.length) fuTick = P.bfut.tickerWS(fu, onTick);
   if (!syms.length){ tickWs = null; return; }
   const ws = prov.tickerWS(syms, onTick);
   tickWs = ws;
@@ -1662,7 +1685,7 @@ function openTicker(){
 let hdrLast = { sym: '', p: null };
 function updateHeader(){
   const s = state.sym, L = last[s];
-  $('symName').textContent = isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
+  $('symName').textContent = isFU(s) ? dispName(s) + ' · Futuro Binance' : isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
   $('symName').className = isBS(s) ? 'bs' : '';
   const p = L ? L.c : bars.at(-1)?.close;
   if (p == null) return;
@@ -1733,6 +1756,7 @@ function watchRow(s){
     li.innerHTML = '<span class="n"></span><span class="p">—</span><span class="c"></span><button class="x" title="Quitar">×</button>';
     li.querySelector('.n').textContent = dispName(s);
     if (isBS(s)){ li.classList.add('bs'); li.title = dispName(s) + ' de Bitstamp'; }
+    if (isFU(s)){ li.title = dispName(s) + ' · futuro perpetuo de Binance'; }
     if (isST(s)){ li.classList.add('st'); li.title = 'Acción ' + dispName(s) + ' (Twelve Data)'; }
     li.onclick = () => selectSym(s);
     li.querySelector('.x').onclick = ev => {
@@ -1763,14 +1787,22 @@ function selectSym(s, remote){
 }
 async function addSym(){
   let raw = $('addInput').value.trim().toUpperCase(), bs = /BITSTAMP/.test(raw), st = /\b(ACCI[OÓ]N|ACCION|ACC|STOCK)\b/.test(raw);
+  const fu = /\b(FUTURO|FUTUROS|PERP|FUT)\b/.test(raw); raw = raw.replace(/\b(FUTURO|FUTUROS|PERP|FUT)\b/g, '');
   let s = raw.replace(/BITSTAMP/g, '').replace(/\b(ACCI[OÓ]N|ACCION|ACC|STOCK)\b/g, '').replace(/[^A-Z0-9.]/g, '');
   if (!s) return;
-  if (st){ if (!stKey('mt.tdKey')) return stNeedKey(); s = ST + s; }
+  if (fu){ if (!/USDT$|USDC$/.test(s)) s += 'USDT'; s = FU + s; }
+  else if (st){ if (!stKey('mt.tdKey')) return stNeedKey(); s = ST + s; }
   else if (bs){ if (!/(USD|EUR|USDT|USDC|BTC|GBP)$/.test(s) || s === 'BTC') s += 'USD'; s = BS + s; }   // ej.: «XRPUSD bitstamp»
   else if (!/(USDT|USDC|FDUSD|BTC|ETH|EUR|BNB)$/.test(s) || s === 'BTC' || s === 'ETH' || s === 'BNB') s += 'USDT';
   if (watch.includes(s)) { selectSym(s); $('addInput').value = ''; return; }
   // si no es cripto y hay clave de Twelve Data, se prueba como acción (ej.: «AAPL» a secas)
   const plain = raw.replace(/BITSTAMP/g, '').replace(/[^A-Z0-9.]/g, '');
+  // si no está en contado, se prueba como futuro perpetuo de Binance (ej.: «XAUUSDT» es el oro)
+  if (!st && !bs && !fu && !isEx(s) && plain && !(await provFor(s).exists(s))){
+    const f2 = FU + (/USDT$|USDC$/.test(plain) ? plain : plain + 'USDT');
+    if (watch.includes(f2)){ selectSym(f2); $('addInput').value = ''; return; }
+    if (await P.bfut.exists(f2)){ s = f2; watch.push(s); saveGroups(); $('addInput').value = ''; return selectSym(s); }
+  }
   if (!st && !bs && stKey('mt.tdKey') && plain && !(await provFor(s).exists(s))){
     const a2 = ST + plain;
     if (watch.includes(a2)){ selectSym(a2); $('addInput').value = ''; return; }
@@ -1789,7 +1821,7 @@ function sdRender(){
   const items = sdAll().filter(it => !qq || dispName(it.s).includes(qq) || (q.includes('BITSTAMP') && isBS(it.s) && it.s.includes(qq)));
   items.slice(0, 200).forEach((it, k) => {
     const li = document.createElement('li'); if (it.s === state.sym) li.className = 'cur'; if (k === 0 && q) li.classList.add('on');
-    const a = document.createElement('span'); a.textContent = dispName(it.s) + (isBS(it.s) ? ' · Bitstamp' : isST(it.s) ? ' · Acción' : '');
+    const a = document.createElement('span'); a.textContent = dispName(it.s) + (isFU(it.s) ? ' · Futuro Binance' : isBS(it.s) ? ' · Bitstamp' : isST(it.s) ? ' · Acción' : '');
     const b = document.createElement('small'); b.textContent = it.g;
     li.append(a, b); li.onclick = () => { $('symDlg').close(); if (it.s !== state.sym) selectSym(it.s); }; L.appendChild(li);
   });
