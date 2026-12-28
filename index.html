@@ -1451,10 +1451,29 @@ if (!LS.get('mt.secFix1', false)){   // activos que quedaron en una sección que
     if (!g.syms.includes('§Cripto')) return;
     const secOf = x => x.startsWith('TV:') || x.startsWith('FUT:') || (x.startsWith('ACC:') && x.includes('/')) ? '§Divisas y metales' : x.startsWith('ACC:') ? '§Acciones' : '§Cripto';
     let cur = null; const wrong = [];
-    g.syms.forEach(x => { if (x.startsWith('§')) cur = x; else if (cur && g.syms.includes(secOf(x)) && secOf(x) !== cur) wrong.push(x); });
+    const std = ['§Cripto', '§Acciones', '§Divisas y metales'];   // las secciones que creó Manuel no se tocan
+    g.syms.forEach(x => { if (x.startsWith('§')) cur = x; else if (cur && std.includes(cur) && g.syms.includes(secOf(x)) && secOf(x) !== cur) wrong.push(x); });
     wrong.forEach(x => { g.syms = g.syms.filter(y => y !== x); let j = g.syms.indexOf(secOf(x)) + 1; while (j < g.syms.length && !g.syms[j].startsWith('§')) j++; g.syms.splice(j, 0, x); });
   });
   LS.set('mt.groups', groups); LS.set('mt.secFix1', true);
+}
+if (!LS.get('mt.secOrder2', false)){   // orden de la lista: Cripto, Acciones, Divisas y Metales (las secciones propias quedan al final)
+  const isM = x => /^(XAU|XAG|XPT|XPD|GOLD|SILVER|PAXG|XAUT)/.test(x.replace(/^(TV:[A-Z]+:|FUT:|ACC:|BITSTAMP:)/, '').replace('/', ''));
+  const kind = x => isM(x) ? 'Metales' : (x.startsWith('ACC:') && x.includes('/')) || x.startsWith('TV:') || x.startsWith('FUT:') ? 'Divisas' : x.startsWith('ACC:') ? 'Acciones' : 'Cripto';
+  const STD = ['Cripto', 'Acciones', 'Divisas y metales', 'Divisas', 'Metales'];
+  groups.forEach(g => {
+    if (!g.syms.includes('§Cripto')) return;
+    const buck = { Cripto: [], Acciones: [], Divisas: [], Metales: [] }, own = []; let cur = null; const seen = new Set();
+    g.syms.forEach(x => {
+      if (x.startsWith('§')){ cur = x.slice(1); if (!STD.includes(cur)) own.push([x, []]); return; }
+      if (seen.has(x)) return; seen.add(x);
+      if (cur && !STD.includes(cur)) own[own.length - 1][1].push(x); else buck[kind(x)].push(x);
+    });
+    g.syms = [];
+    for (const k of ['Cripto', 'Acciones', 'Divisas', 'Metales']) if (buck[k].length) g.syms.push('§' + k, ...buck[k]);
+    own.forEach(([h, L]) => g.syms.push(h, ...L));
+  });
+  LS.set('mt.groups', groups); LS.set('mt.secOrder2', true);
 }
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
@@ -1586,7 +1605,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '28/12/2026 10:35';
+const APP_VER = '28/12/2026 10:50';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1796,7 +1815,9 @@ function renderWatch(){
   });
 }
 // sección que le corresponde a cada activo: cripto, acciones o divisas y metales
-const secFor = x => isTV(x) || isFU(x) || (isST(x) && dispName(x).includes('/')) ? '§Divisas y metales' : isST(x) ? '§Acciones' : '§Cripto';
+const isMetal = x => /^(XAU|XAG|XPT|XPD|GOLD|SILVER|PAXG|XAUT)/.test(dispName(x).replace('/', ''));
+const secFor = x => { const sec = isMetal(x) ? '§Metales' : (isST(x) && dispName(x).includes('/')) || isTV(x) || isFU(x) ? '§Divisas' : isST(x) ? '§Acciones' : '§Cripto';
+  return watch.includes(sec) ? sec : sec === '§Metales' || sec === '§Divisas' ? '§Divisas y metales' : sec; };
 function watchAdd(x){   // añade al final de su sección (si la lista tiene esa sección); si no, al final de la lista
   const sec = secFor(x), i = watch.indexOf(sec);
   if (i < 0){ watch.push(x); return; }
