@@ -1475,6 +1475,17 @@ if (!LS.get('mt.secOrder2', false)){   // orden de la lista: Cripto, Acciones, D
   });
   LS.set('mt.groups', groups); LS.set('mt.secOrder2', true);
 }
+if (!LS.get('mt.cuOil', false)){   // cobre y petróleo: futuros perpetuos de Binance y el USOIL de TradingView
+  groups.forEach(g => {
+    if (!g.syms.includes('§Cripto')) return;
+    const add = (sec, xs) => { xs = xs.filter(x => !g.syms.includes(x)); if (!xs.length) return; let i = g.syms.indexOf(sec);
+      if (i < 0){ const m = g.syms.indexOf('§Metales'); let j = m < 0 ? g.syms.length : m + 1; while (j < g.syms.length && !g.syms[j].startsWith('§')) j++; g.syms.splice(j, 0, sec, ...xs); return; }
+      let j = i + 1; while (j < g.syms.length && !g.syms[j].startsWith('§')) j++; g.syms.splice(j, 0, ...xs); };
+    add(g.syms.includes('§Metales') ? '§Metales' : '§Divisas y metales', ['FUT:COPPERUSDT']);
+    add('§Energía', ['FUT:CLUSDT', 'TV:TVC:USOIL']);
+  });
+  LS.set('mt.groups', groups); LS.set('mt.cuOil', true);
+}
 let watch = groups[gIdx].syms;
 const isSec = x => typeof x === 'string' && x.startsWith('§');   // encabezado de sección dentro de una lista
 const watchSyms = () => watch.filter(x => !isSec(x));
@@ -1605,7 +1616,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '28/12/2026 10:50';
+const APP_VER = '28/12/2026 11:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1815,9 +1826,10 @@ function renderWatch(){
   });
 }
 // sección que le corresponde a cada activo: cripto, acciones o divisas y metales
-const isMetal = x => /^(XAU|XAG|XPT|XPD|GOLD|SILVER|PAXG|XAUT)/.test(dispName(x).replace('/', ''));
-const secFor = x => { const sec = isMetal(x) ? '§Metales' : (isST(x) && dispName(x).includes('/')) || isTV(x) || isFU(x) ? '§Divisas' : isST(x) ? '§Acciones' : '§Cripto';
-  return watch.includes(sec) ? sec : sec === '§Metales' || sec === '§Divisas' ? '§Divisas y metales' : sec; };
+const isMetal = x => /^(XAU|XAG|XPT|XPD|XCU|GOLD|SILVER|COPPER|PAXG|XAUT)/.test(dispName(x).replace('/', ''));
+const isEnergy = x => /^(CL|BZ|NATGAS|USOIL|UKOIL|WTI|BRENT)(USDT|USD)?$/.test(dispName(x).replace('/', ''));
+const secFor = x => { const sec = isEnergy(x) && (isFU(x) || isTV(x)) ? '§Energía' : isMetal(x) ? '§Metales' : (isST(x) && dispName(x).includes('/')) || isTV(x) || isFU(x) ? '§Divisas' : isST(x) ? '§Acciones' : '§Cripto';
+  return watch.includes(sec) ? sec : sec === '§Energía' && watch.includes('§Metales') ? '§Metales' : sec === '§Metales' || sec === '§Divisas' || sec === '§Energía' ? '§Divisas y metales' : sec; };
 function watchAdd(x){   // añade al final de su sección (si la lista tiene esa sección); si no, al final de la lista
   const sec = secFor(x), i = watch.indexOf(sec);
   if (i < 0){ watch.push(x); return; }
