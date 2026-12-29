@@ -1617,7 +1617,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '29/12/2026 13:00';
+const APP_VER = '29/12/2026 13:05';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3939,8 +3939,8 @@ function ztCalc(){
   ztCache = { key, res };
   return res;
 }
-/* Líneas fijas por activo (siempre visibles): oro futuro de Binance en 3.623,40 */
-const FIXED_LINES = { 'FUT:XAUUSDT': [[3623.40, '#2962ff']] };
+/* Líneas fijas por activo (siempre visibles): oro futuro de Binance en 5.407,40, 3.623,40 y 2.691 */
+const FIXED_LINES = { 'FUT:XAUUSDT': [[5407.40, '#2962ff'], [3623.40, '#2962ff'], [2691, '#2962ff']] };   // niveles de largo plazo del oro (como los PAA)
 function fixedDraw(pw){
   const L = FIXED_LINES[state.sym]; if (!L || !bars.length) return;
   ctx.save(); ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif';
