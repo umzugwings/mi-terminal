@@ -558,6 +558,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togLiqA" class="ghost tog" title="Liquidaciones agregadas de Binance, Bybit y OKX por vela (solo cripto)">Liquidaciones</button>
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togSes" class="ghost tog" title="Sesiones: Asia (Tokio), Londres y Wall Street, con su máximo y mínimo (en 1H o menos)">Sesiones</button>
+  <button id="togIntra" class="ghost tog" title="Intradiario: apertura del día en lila y niveles a ±0,382, 0,618, 1, 1,5 y 2 %">Intradiario</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
   <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe con sus zonas, líneas, Fibonacci y rangos (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
   </div></span>
@@ -1616,7 +1617,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '28/12/2026 11:00';
+const APP_VER = '29/12/2026 12:55';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2589,6 +2590,7 @@ function drawOverlay(){
   try { ztDraw(pw); } catch (e){}
   try { pappeDraw(pw); } catch (e){}
   try { sesDraw(pw); } catch (e){}
+  try { intraDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3936,6 +3938,37 @@ function ztCalc(){
   ztCache = { key, res };
   return res;
 }
+/* ===== Intradiario: apertura del día (00:00 UTC, como la vela diaria) en lila y niveles a ±0,382 / 0,618 / 1 / 1,5 / 2 % en blanco ===== */
+const INTRA_PCT = [0.382, 0.618, 1, 1.5, 2];
+function intraOpen(){
+  if (!bars.length) return null;
+  const day = Math.floor((bars.at(-1).time - TZ) / 86400) * 86400;
+  const step = (TF.find(t => t[0] === state.tf) || [0, 0, 3600])[2];
+  if (step > 86400) return null;
+  let i = bars.length - 1; while (i > 0 && bars[i - 1].time - TZ >= day) i--;
+  return bars[i].time - TZ >= day ? { t: day, o: bars[i].open } : null;
+}
+function intraDraw(pw){
+  if (!ind.on || !ind.showIntra) return;
+  const D = intraOpen(); if (!D) return;
+  let x0 = timeToX(D.t + TZ); if (x0 == null || x0 < 0) x0 = 0; if (x0 > pw) return;
+  const Y = p => candles.priceToCoordinate(p), dec = D.o >= 1000 ? 0 : precFor(D.o);
+  const fmt = p => p.toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  ctx.save(); ctx.lineWidth = 1; ctx.font = '600 10px "Instrument Sans", system-ui, sans-serif'; ctx.textAlign = 'right';
+  for (const k of INTRA_PCT) for (const sg of [1, -1]){
+    const p = Math.round(D.o * (1 + sg * k / 100) * (dec ? 10 ** dec : 1)) / (dec ? 10 ** dec : 1), y = Y(p); if (y == null) continue;
+    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); ctx.moveTo(x0, Math.round(y) + .5); ctx.lineTo(pw, Math.round(y) + .5); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.textBaseline = 'bottom'; ctx.fillText(fmt(p) + '  ' + (sg > 0 ? '+' : '−') + String(k).replace('.', ',') + ' %', pw - 4, y - 2);
+  }
+  const yo = Y(D.o);
+  if (yo != null){
+    ctx.strokeStyle = '#c084fc'; ctx.beginPath(); ctx.moveTo(x0, Math.round(yo) + .5); ctx.lineTo(pw, Math.round(yo) + .5); ctx.stroke();
+    const txt = fmt(D.o), w = ctx.measureText(txt).width + 10;   // precio de la apertura a la derecha, en una etiqueta lila
+    ctx.fillStyle = '#c084fc'; ctx.fillRect(pw - w, yo - 8, w, 16); ctx.fillStyle = '#1a1033'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, pw - w / 2, yo);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#c084fc'; ctx.textBaseline = 'bottom'; ctx.fillText('Apertura del día', x0 + 4, yo - 2);
+  }
+  ctx.restore();
+}
 /* ===== Sesiones: Asia (Tokio), Londres y Wall Street (Nueva York), con su máximo y mínimo =====
    Horario local de cada bolsa, así los cambios de horario de verano se respetan solos. Solo de lunes a viernes y en 1H o menos. */
 const SESS = [
@@ -5144,7 +5177,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togIntra').setAttribute('aria-pressed', !!ind.showIntra); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -5496,6 +5529,7 @@ $('togSwing').onclick = () => indToggle(() => ind.showSwing = !ind.showSwing);
 $('togEw').onclick = () => indToggle(() => ind.showEw = !ind.showEw);
 $('togPappe').onclick = () => indToggle(() => ind.showPappe = !ind.showPappe);
 $('togSes').onclick = () => indToggle(() => ind.showSes = !ind.showSes);
+$('togIntra').onclick = () => indToggle(() => ind.showIntra = !ind.showIntra);
 $('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
@@ -6163,7 +6197,7 @@ if (window.visualViewport){
   visualViewport.addEventListener('resize', chk); chk();
 }
 /* Menús desplegables "Indicadores" y "Trades" */
-for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togIntra', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => { const r = btn.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + 'px'; menu.style.left = Math.max(6, Math.min(r.left, innerWidth - 186)) + 'px'; };
   const setOpen = o => { dd.classList.toggle('open', o); btn.setAttribute('aria-expanded', o); if (o) place(); };
