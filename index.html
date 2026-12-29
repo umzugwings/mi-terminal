@@ -484,6 +484,13 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   .tfs,.top .tfs{display:none}
   #tfMob{max-width:76px}
   #mobMenuBtn{margin-left:auto;padding:5px 10px;font-size:13px;border-radius:8px}
+  /* que entre todo en una fila: el nombre se recorta, el % del día se oculta y el menú queda siempre a la vista */
+  .top .sym{min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap;display:flex;align-items:baseline;gap:6px}
+  #symName{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+  #symPrice{flex:none;font-size:14px}
+  #symChg{display:none}
+  #tfMob,#ctype{flex:none;max-width:70px;padding-left:6px;padding-right:4px}
+  #mobMenuBtn{flex:none}
   body.mobMenu #mobMenuBtn{border-color:var(--accent);color:var(--accent)}
   .top .btns{display:none !important}
   body.mobMenu .top .btns{display:flex !important;position:absolute;top:100%;left:6px;right:6px;margin-top:4px;flex-wrap:wrap !important;gap:6px;padding:10px;border-radius:12px;background:var(--surface);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.45);overflow:visible;width:auto}
@@ -1622,7 +1629,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '29/12/2026 13:25';
+const APP_VER = '29/12/2026 13:40';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -1767,6 +1774,7 @@ let hdrLast = { sym: '', p: null };
 function updateHeader(){
   const s = state.sym, L = last[s];
   $('symName').textContent = isTV(s) ? s.slice(TVW.length) + ' · TradingView' : isFU(s) ? dispName(s) + ' · Futuro Binance' : isBS(s) ? dispName(s) + ' · Bitstamp' : isST(s) ? dispName(s) + (dispName(s).includes('/') ? ' · Divisa' : ' · Acción') : s;
+  if (typeof IS_PHONE !== 'undefined' && IS_PHONE) $('symName').textContent = isTV(s) ? s.slice(TVW.length).split(':').pop() : dispName(s);   // en el teléfono, solo el nombre (el color azul ya indica Bitstamp)
   $('symName').className = isBS(s) ? 'bs' : '';
   const p = L ? L.c : bars.at(-1)?.close;
   if (p == null) return;
