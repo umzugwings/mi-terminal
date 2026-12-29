@@ -1617,7 +1617,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '29/12/2026 12:55';
+const APP_VER = '29/12/2026 13:00';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2591,6 +2591,7 @@ function drawOverlay(){
   try { pappeDraw(pw); } catch (e){}
   try { sesDraw(pw); } catch (e){}
   try { intraDraw(pw); } catch (e){}
+  try { fixedDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3937,6 +3938,19 @@ function ztCalc(){
   const res = { list: out, stats: { n: done.length, win: done.length ? w.length / done.length : 0, be: done.filter(t => t.r === 0).length, tot: gw - gl, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0), worst, canc: out.filter(t => t.st === 'canc').length, annulled, blocked, open: out.filter(t => t.st === 'open').length, pend: out.filter(t => t.st === 'pend').length } };
   ztCache = { key, res };
   return res;
+}
+/* Líneas fijas por activo (siempre visibles): oro futuro de Binance en 3.623,40 */
+const FIXED_LINES = { 'FUT:XAUUSDT': [[3623.40, '#2962ff']] };
+function fixedDraw(pw){
+  const L = FIXED_LINES[state.sym]; if (!L || !bars.length) return;
+  ctx.save(); ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif';
+  for (const [p, c] of L){
+    const y = candles.priceToCoordinate(p); if (y == null) continue;
+    ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, Math.round(y) + .5); ctx.lineTo(pw, Math.round(y) + .5); ctx.stroke();
+    const t = p.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), w = ctx.measureText(t).width + 10;
+    ctx.fillStyle = c; ctx.fillRect(pw - w, y - 8, w, 16); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, pw - w / 2, y);
+  }
+  ctx.restore();
 }
 /* ===== Intradiario: apertura del día (00:00 UTC, como la vela diaria) en lila y niveles a ±0,382 / 0,618 / 1 / 1,5 / 2 % en blanco ===== */
 const INTRA_PCT = [0.382, 0.618, 1, 1.5, 2];
