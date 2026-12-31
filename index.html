@@ -579,6 +579,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <div id="trMenu" class="indMenu" role="menu">
   <button id="togTrades" class="ghost tog" title="Mostrar u ocultar en el gráfico los trades del registro">Trades míos</button>
   <button id="togZt" class="ghost tog" title="Trades ZS: entrada en la EMA tras cada pivote (1m y 5m), stop tras el techo/suelo, objetivo 1,7R y break even en 1:1">Trades ZS</button>
+  <button id="togZi" class="ghost tog" title="Trades Intradiario: prueba 3 reglas sobre los niveles del día (rebote en ±1,5 %, ruptura y retesteo, y ruptura a favor del 4 h) en 1m, 5m y 15m">Trades Intradiario</button>
   <button id="togSwing" class="ghost tog" title="Swing: señales automáticas de largo y corto en 4H y diario, con stop, objetivo y resultados">Swing</button>
   </div></span>
   <span class="sepv"></span>
@@ -1630,7 +1631,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '31/12/2026 13:55';
+const APP_VER = '31/12/2026 14:20';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2607,6 +2608,7 @@ function drawOverlay(){
   try { intraDraw(pw); } catch (e){}
   try { fixedDraw(pw); } catch (e){}
   try { tramDraw(pw); } catch (e){}
+  try { ziDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -4022,6 +4024,98 @@ function tramDraw(pw){
   ctx.fillStyle = '#d1d4dc'; ctx.fillText(L1, bx + 8, by + 6); ctx.fillStyle = '#26a69a'; ctx.fillText(L2, bx + 8, by + 22); ctx.fillStyle = '#ef5350'; ctx.fillText(L3, bx + 8, by + 38);
   ctx.restore();
 }
+/* ===== Trades Intradiario: prueba de 3 reglas sobre los niveles del día (apertura 00:00 UTC y ±0,382 / 0,618 / 1 / 1,5 / 2 %) =====
+   A · Rebote en ±1,5 %: la vela cierra de vuelta por dentro del nivel (con mecha afuera) → contra; stop 0,3 % más allá de la mecha; objetivo ±0,618 %.
+   B · Ruptura y retesteo de ±0,618 % o ±1 %: cierre por fuera, vuelve a tocar el nivel y cierra a favor → entrada; stop más allá del nivel anterior; objetivo ±1,5 % o ±2 %.
+   C · Igual que B pero solo si la estructura de 4 h acompaña (precio sobre/bajo la EMA 50 de 4 h aproximada con 200 velas de 15 min o 600 de 5 min).
+   Comunes: nada en la primera hora del día, como mucho 2 trades por día y regla, objetivo ≥ 1,5 veces el riesgo, lo abierto se cierra al terminar el día. Sin comisiones. */
+const ZI_TFS = ['1m', '5m', '15m'], ZI_LV = [0.382, 0.618, 1, 1.5, 2];
+let ziCache = { k: '', R: null };
+function ziCalc(){
+  if (!bars.length || !ZI_TFS.includes(state.tf)) return null;
+  const k = state.sym + state.tf + bars.length + bars[0].time + ':' + bars.at(-1).time + ':' + bars.at(-1).close;
+  if (ziCache.k === k) return ziCache.R;
+  const step = (TF.find(t => t[0] === state.tf) || [0, 0, 300])[2], emaN = Math.round(50 * 14400 / step), a = 2 / (emaN + 1);
+  const ema = []; let e = bars[0].close; for (const b of bars){ e = b.close * a + e * (1 - a); ema.push(e); }
+  const trades = [], open = [];
+  let day = -1, O = 0, cnt = {}, brk = {}, closeAll = (i, why) => { for (const t of open.splice(0)) { const px = bars[i].close; t.x = i; t.px = px; t.r = (t.d * (px - t.e)) / Math.abs(t.e - t.s); t.why = why; trades.push(t); } };
+  for (let i = 1; i < bars.length; i++){
+    const b = bars[i], u = b.time - TZ, d0 = Math.floor(u / 86400);
+    if (d0 !== day){ if (day >= 0) closeAll(i - 1, 'fin del día'); day = d0; O = b.open; cnt = { A: 0, B: 0, C: 0 }; brk = {}; }
+    // gestión de lo abierto
+    for (let j = open.length - 1; j >= 0; j--){
+      const t = open[j];
+      const hitS = t.d > 0 ? b.low <= t.s : b.high >= t.s, hitT = t.d > 0 ? b.high >= t.t : b.low <= t.t;
+      if (hitS || hitT){ t.x = i; t.px = hitS ? t.s : t.t; t.r = hitS ? -1 : Math.abs(t.t - t.e) / Math.abs(t.e - t.s); t.why = hitS ? 'stop' : 'objetivo'; trades.push(t); open.splice(j, 1); }
+    }
+    if (u - d0 * 86400 < 3600) continue;   // primera hora: nada
+    const L = p => O * (1 + p / 100);
+    const add = (rule, dir, en, st, tg, lv) => {
+      if (cnt[rule] >= 2 || open.some(t => t.rule === rule)) return;
+      const risk = Math.abs(en - st), rew = Math.abs(tg - en); if (!(risk > 0) || rew / risk < 1.5) return;
+      cnt[rule]++; open.push({ rule, d: dir, i, e: en, s: st, t: tg, lv, day: d0 });
+    };
+    // A · rebote en ±1,5 %
+    for (const sg of [1, -1]){
+      const lv = L(sg * 1.5);
+      if (sg > 0 && b.high > lv && b.close < lv && b.close > L(1)) add('A', -1, b.close, b.high * 1.003, L(0.618), '+1,5 %');
+      if (sg < 0 && b.low < lv && b.close > lv && b.close < L(-1)) add('A', 1, b.close, b.low * 0.997, L(-0.618), '−1,5 %');
+    }
+    // B y C · ruptura y retesteo de ±0,618 % y ±1 %
+    for (const [lvP, prevP, tgP] of [[0.618, 0.382, 1.5], [1, 0.618, 2]]) for (const sg of [1, -1]){
+      const lv = L(sg * lvP), key = sg + ':' + lvP, pb = bars[i - 1];
+      if (sg > 0 ? b.close > lv * 1.0005 : b.close < lv * 0.9995) { if (!brk[key]) brk[key] = { i, ok: false }; }
+      const B = brk[key];
+      if (B && i > B.i){
+        const touch = sg > 0 ? b.low <= lv && b.close > lv : b.high >= lv && b.close < lv;
+        if (sg > 0 ? b.close < L(prevP) : b.close > L(-prevP)) { delete brk[key]; continue; }   // volvió del todo: se descarta
+        if (touch){
+          const st = sg > 0 ? L(prevP) * 0.999 : L(-prevP) * 1.001, tg = L(sg * tgP), lvTxt = (sg > 0 ? '+' : '−') + String(lvP).replace('.', ',') + ' %';
+          add('B', sg, b.close, st, tg, lvTxt);
+          if (sg > 0 ? b.close > ema[i] : b.close < ema[i]) add('C', sg, b.close, st, tg, lvTxt);
+          delete brk[key];
+        }
+      }
+    }
+  }
+  const live = open.map(t => ({ ...t, live: true }));
+  const R = { trades, live, stats: {} };
+  for (const rule of ['A', 'B', 'C']){
+    const T = trades.filter(t => t.rule === rule), w = T.filter(t => t.r > 0), gl = T.filter(t => t.r <= 0);
+    let run = 0, worst = 0; for (const t of T){ if (t.r < 0){ run++; worst = Math.max(worst, run); } else run = 0; }
+    const sumW = w.reduce((s, t) => s + t.r, 0), sumL = -gl.reduce((s, t) => s + t.r, 0);
+    R.stats[rule] = { n: T.length, win: T.length ? w.length / T.length * 100 : 0, tot: sumW - sumL, pf: sumL ? sumW / sumL : (sumW ? Infinity : 0), worst, days: new Set(bars.map(b => Math.floor((b.time - TZ) / 86400))).size };
+  }
+  ziCache = { k, R }; return R;
+}
+const ZI_COL = { A: '#ffb300', B: '#4fc3f7', C: '#c084fc' };
+function ziDraw(pw){
+  if (!ind.on || !ind.showZi || !bars.length) return;
+  ctx.save(); ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif';
+  const R = ziCalc();
+  const box = L => { ctx.textAlign = 'left'; ctx.textBaseline = 'top'; const w = Math.max(...L.map(l => ctx.measureText(l[0]).width)) + 16, x = 60, y = (typeof IS_PHONE !== 'undefined' && IS_PHONE ? 54 : 10) + (ind.showTram ? 62 : 0);
+    ctx.fillStyle = 'rgba(10,14,23,.85)'; ctx.fillRect(x, y, w, L.length * 16 + 8); ctx.strokeStyle = 'rgba(255,255,255,.15)'; ctx.strokeRect(x + .5, y + .5, w, L.length * 16 + 8);
+    L.forEach(([t, c], k) => { ctx.fillStyle = c || '#d1d4dc'; ctx.fillText(t, x + 8, y + 5 + k * 16); }); };
+  if (!R){ box([['Trades Intradiario: solo en 1m, 5m y 15m.', '#9598a1']]); ctx.restore(); return; }
+  const show = ind.ziRule || 'ABC', Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[i].time);
+  for (const t of R.trades.concat(R.live)){
+    if (!show.includes(t.rule)) continue;
+    const x1 = X(t.i), x2 = t.live ? timeToX(bars.at(-1).time) : X(t.x); if (x1 == null || x2 == null || x2 < 0 || x1 > pw) continue;
+    const ye = Y(t.e), ys = Y(t.s), yt = Y(t.t); if ([ye, ys, yt].some(v => v == null)) continue;
+    const c = t.live ? '#9598a1' : t.r > 0 ? '#22c55e' : '#ef4444';
+    ctx.globalAlpha = .12; ctx.fillStyle = '#26a69a'; ctx.fillRect(x1, Math.min(ye, yt), Math.max(2, x2 - x1), Math.abs(yt - ye));
+    ctx.fillStyle = '#ef5350'; ctx.fillRect(x1, Math.min(ye, ys), Math.max(2, x2 - x1), Math.abs(ys - ye)); ctx.globalAlpha = 1;
+    ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x1) + .5, Math.round(Math.min(ys, yt)) + .5, Math.max(1, Math.round(x2 - x1)), Math.round(Math.abs(yt - ys)));
+    ctx.fillStyle = ZI_COL[t.rule]; ctx.textAlign = 'center'; ctx.textBaseline = t.d > 0 ? 'top' : 'bottom';
+    ctx.fillText((t.d > 0 ? '▲' : '▼') + t.rule, x1, ye + (t.d > 0 ? 4 : -4));
+  }
+  const f = v => (v >= 0 ? '+' : '') + v.toFixed(1).replace('.', ',');
+  const S = R.stats, L = [['Trades Intradiario ' + (TF.find(t => t[0] === state.tf) || [0, state.tf])[1] + ' · ' + S.A.days + ' días de historial']];
+  const nm = { A: 'A · rebote en ±1,5 %', B: 'B · ruptura y retesteo', C: 'C · B a favor del 4 h' };
+  for (const r of ['A', 'B', 'C']){ const s = S[r]; L.push([nm[r] + ': ' + s.n + ' trades · ' + s.win.toFixed(0) + ' % ganadores · ' + f(s.tot) + 'R · factor ' + (isFinite(s.pf) ? s.pf.toFixed(2).replace('.', ',') : '—') + ' · peor racha ' + s.worst, ZI_COL[r]]); }
+  if (bars.length < 5000) L.push(['Poco historial: desplazá el gráfico a la izquierda para cargar más días.', '#9598a1']);
+  box(L); ctx.restore();
+}
 /* ===== Intradiario: apertura del día (00:00 UTC, como la vela diaria) en lila y niveles a ±0,382 / 0,618 / 1 / 1,5 / 2 % en blanco ===== */
 const INTRA_PCT = [0.382, 0.618, 1, 1.5, 2];
 function intraOpen(){
@@ -5261,7 +5355,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togIntra').setAttribute('aria-pressed', !!ind.showIntra); $('togTram').setAttribute('aria-pressed', !!ind.showTram); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togZi').setAttribute('aria-pressed', !!ind.showZi); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togIntra').setAttribute('aria-pressed', !!ind.showIntra); $('togTram').setAttribute('aria-pressed', !!ind.showTram); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -5616,6 +5710,14 @@ $('togSes').onclick = () => indToggle(() => ind.showSes = !ind.showSes);
 $('togIntra').onclick = () => indToggle(() => ind.showIntra = !ind.showIntra);
 $('togTram').onclick = () => indToggle(() => ind.showTram = !ind.showTram);
 $('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
+$('togZi').onclick = async () => {
+  indToggle(() => ind.showZi = !ind.showZi);
+  if (!ind.showZi || !ZI_TFS.includes(state.tf)) return;
+  // para que la prueba tenga sentido hace falta historial: se cargan unas 15 páginas más (en 5m, unos 3 meses)
+  const s0 = state.sym, t0 = state.tf; toast('Trades Intradiario: cargando historial para la prueba…');
+  for (let k = 0; k < 15 && ind.showZi && state.sym === s0 && state.tf === t0 && !noMoreOld && bars.length < 40000; k++){ const n = bars.length; await loadOlder(); if (bars.length === n) break; }
+  indApply();
+};
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
 function buildIndDlg(){
@@ -6282,7 +6384,7 @@ if (window.visualViewport){
   visualViewport.addEventListener('resize', chk); chk();
 }
 /* Menús desplegables "Indicadores" y "Trades" */
-for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togIntra', 'togTram', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togIntra', 'togTram', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togZi', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => {
     // en el teléfono (o pantallas bajas) el menú sale como hoja de abajo, en columnas y con desplazamiento propio: el gráfico sigue a la vista
