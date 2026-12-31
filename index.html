@@ -571,6 +571,7 @@ body.embed .btns .ghost{padding:2px 7px;font-size:12px}
   <button id="togLiq" class="ghost tog" title="Mapa de liquidez: dónde estarían las liquidaciones de las posiciones apalancadas (estimado)">Liquidez</button>
   <button id="togSes" class="ghost tog" title="Sesiones: Asia (Tokio), Londres y Wall Street, con su máximo y mínimo (en 1H o menos)">Sesiones</button>
   <button id="togIntra" class="ghost tog" title="Intradiario: apertura del día en lila y niveles a ±0,382, 0,618, 1, 1,5 y 2 %">Intradiario</button>
+  <button id="togTram" class="ghost tog" title="Tramos: cada subida y bajada con cuántas velas duró y su porcentaje (5 % en 4H, 3 % en 1H, 1,5 % en 15m, 1 % en 5m…)">Tramos</button>
   <button id="togEw" class="ghost tog" title="Elliott: conteo automático de ondas en dos grados, con objetivos, invalidación y confirmación">Elliott</button>
   <button id="togPappe" class="ghost tog" title="Conteo de Elliott de Pappe con sus zonas, líneas, Fibonacci y rangos (copiado de su gráfico de TradingView, BTCUSD 15m). Solo en BTC.">Conteo Pappe</button>
   </div></span>
@@ -1629,7 +1630,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '29/12/2026 13:40';
+const APP_VER = '31/12/2026 13:55';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -2605,6 +2606,7 @@ function drawOverlay(){
   try { sesDraw(pw); } catch (e){}
   try { intraDraw(pw); } catch (e){}
   try { fixedDraw(pw); } catch (e){}
+  try { tramDraw(pw); } catch (e){}
   drawDivs(pw, ph, 'price');
   { const sd = sel && symDraw().find(z => z.id === sel); if (sd && !sd.hidden && !sd.hideAll && !(sd.trade && !tradesShow) && scenOn(sd)) try { selMark(sd, pw); } catch {} }
   if (selFlash > 0) selFlash = Math.max(0, selFlash - .04);
@@ -3965,6 +3967,61 @@ function fixedDraw(pw){
   }
   ctx.restore();
 }
+/* ===== Tramos: zigzag de máximos y mínimos (tramos de más de X %), con cuántas velas duró cada uno y su porcentaje ===== */
+let tramCache = { k: '', P: [] };
+// tamaño mínimo del tramo según la temporalidad (en 4H el 5 % del conteo que hicimos)
+const TRAM_DEF = { '1m': 0.5, '3m': 0.7, '5m': 1, '15m': 1.5, '30m': 2, '1h': 3, '2h': 4, '4h': 5, '6h': 6, '8h': 6, '12h': 8, '1d': 10, '3d': 15, '1w': 20, '1M': 30 };
+const tramPct = () => ind.tramPct || TRAM_DEF[state.tf] || 5;
+function tramCalc(){
+  const th = tramPct() / 100, k = state.sym + state.tf + bars.length + (bars.length ? bars.at(-1).time + ':' + bars.at(-1).high + ':' + bars.at(-1).low : '') + th;
+  if (tramCache.k === k) return tramCache.P;
+  const P = []; if (bars.length < 3){ tramCache = { k, P }; return P; }
+  let dir = 0, hi = 0, lo = 0;
+  for (let i = 1; i < bars.length; i++){
+    const b = bars[i];
+    if (b.high > bars[hi].high) hi = i; if (b.low < bars[lo].low) lo = i;
+    if (dir >= 0 && dir !== -1 && bars[hi].high >= bars[lo].low * (1 + th) && lo < hi && dir === 0){ P.push({ i: lo, p: bars[lo].low, t: 'L' }); dir = 1; lo = i; }
+    else if (dir === 0 && bars[lo].low <= bars[hi].high * (1 - th) && hi < lo){ P.push({ i: hi, p: bars[hi].high, t: 'H' }); dir = -1; hi = i; }
+    else if (dir === 1){
+      if (b.high >= bars[hi].high) hi = i;
+      if (b.low <= bars[hi].high * (1 - th)){ P.push({ i: hi, p: bars[hi].high, t: 'H' }); dir = -1; lo = i; }
+    } else if (dir === -1){
+      if (b.low <= bars[lo].low) lo = i;
+      if (b.high >= bars[lo].low * (1 + th)){ P.push({ i: lo, p: bars[lo].low, t: 'L' }); dir = 1; hi = i; }
+    }
+  }
+  if (dir === 1) P.push({ i: hi, p: bars[hi].high, t: 'H', live: true }); else if (dir === -1) P.push({ i: lo, p: bars[lo].low, t: 'L', live: true });
+  tramCache = { k, P }; return P;
+}
+function tramDraw(pw){
+  if (!ind.on || !ind.showTram || !bars.length) return;
+  const P = tramCalc(); if (P.length < 2) return;
+  const Y = p => candles.priceToCoordinate(p), X = i => timeToX(bars[i].time);
+  ctx.save(); ctx.lineWidth = 1.5; ctx.font = '600 10.5px "Instrument Sans", system-ui, sans-serif'; ctx.textAlign = 'center';
+  const up = [], dn = [];
+  for (let k = 1; k < P.length; k++){
+    const a = P[k - 1], b = P[k], n = b.i - a.i, pct = (b.p / a.p - 1) * 100, rise = b.p > a.p;
+    (rise ? up : dn).push([n, pct]);
+    const xa = X(a.i), xb = X(b.i), ya = Y(a.p), yb = Y(b.p); if ([xa, xb, ya, yb].some(v => v == null)) continue;
+    if (Math.max(xa, xb) < 0 || Math.min(xa, xb) > pw) continue;
+    const c = rise ? '#26a69a' : '#ef5350';
+    ctx.strokeStyle = c; ctx.globalAlpha = .85; ctx.setLineDash(b.live ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xb, yb); ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = 1; const txt = n + ' v · ' + (pct >= 0 ? '+' : '') + pct.toFixed(1).replace('.', ',') + ' %' + (b.live ? ' (en curso)' : '');
+    const w = ctx.measureText(txt).width + 8, ty = rise ? yb - 14 : yb + 14;
+    ctx.fillStyle = 'rgba(10,14,23,.75)'; ctx.fillRect(xb - w / 2, ty - 8, w, 16); ctx.fillStyle = c; ctx.textBaseline = 'middle'; ctx.fillText(txt, xb, ty);
+  }
+  // resumen: promedio de velas y % de subidas y bajadas terminadas
+  const done = a => a.slice(0, P.at(-1).live ? undefined : undefined);
+  const avg = (a, j) => a.length ? a.reduce((s, x) => s + x[j], 0) / a.length : 0;
+  const U = P.at(-1).live && P.at(-1).p > P.at(-2).p ? up.slice(0, -1) : up, D = P.at(-1).live && P.at(-1).p < P.at(-2).p ? dn.slice(0, -1) : dn;
+  const L1 = 'Tramos de más de ' + String(tramPct()).replace('.', ',') + ' % (' + (TF.find(t => t[0] === state.tf) || [0, state.tf])[1] + ')';
+  const L2 = 'Subidas: ' + U.length + ' · promedio ' + avg(U, 0).toFixed(1).replace('.', ',') + ' velas, ' + avg(U, 1).toFixed(1).replace('.', ',') + ' %';
+  const L3 = 'Bajadas: ' + D.length + ' · promedio ' + avg(D, 0).toFixed(1).replace('.', ',') + ' velas, ' + avg(D, 1).toFixed(1).replace('.', ',') + ' %';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top'; const bw = Math.max(...[L1, L2, L3].map(t => ctx.measureText(t).width)) + 16, bx = 60, by = (typeof IS_PHONE !== 'undefined' && IS_PHONE) ? 54 : 10;
+  ctx.fillStyle = 'rgba(10,14,23,.82)'; ctx.fillRect(bx, by, bw, 54); ctx.strokeStyle = 'rgba(255,255,255,.15)'; ctx.lineWidth = 1; ctx.strokeRect(bx + .5, by + .5, bw, 54);
+  ctx.fillStyle = '#d1d4dc'; ctx.fillText(L1, bx + 8, by + 6); ctx.fillStyle = '#26a69a'; ctx.fillText(L2, bx + 8, by + 22); ctx.fillStyle = '#ef5350'; ctx.fillText(L3, bx + 8, by + 38);
+  ctx.restore();
+}
 /* ===== Intradiario: apertura del día (00:00 UTC, como la vela diaria) en lila y niveles a ±0,382 / 0,618 / 1 / 1,5 / 2 % en blanco ===== */
 const INTRA_PCT = [0.382, 0.618, 1, 1.5, 2];
 function intraOpen(){
@@ -5204,7 +5261,7 @@ function panesApply(){
   mainFrac = 1 - bottom;
   candles.priceScale().applyOptions({ scaleMargins: bottom ? { top: 0.06, bottom: bottom + 0.1 } : { top: 0.08, bottom: 0.22 } });
   chart.priceScale('vol').applyOptions({ scaleMargins: bottom ? { top: 1 - bottom - 0.12, bottom: bottom + 0.005 } : { top: 0.82, bottom: 0 } });
-  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togIntra').setAttribute('aria-pressed', !!ind.showIntra); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
+  $('togSqz').setAttribute('aria-pressed', !!ind.showSqz); $('togPappe').setAttribute('aria-pressed', !!ind.showPappe); $('togSes').setAttribute('aria-pressed', !!ind.showSes); $('togIntra').setAttribute('aria-pressed', !!ind.showIntra); $('togTram').setAttribute('aria-pressed', !!ind.showTram); $('togRsi').setAttribute('aria-pressed', !!ind.showRsi); $('togOi').setAttribute('aria-pressed', !!ind.showOi); $('togLiqA').setAttribute('aria-pressed', !!ind.showLiqA); $('togSwing').setAttribute('aria-pressed', !!ind.showSwing); $('togEw').setAttribute('aria-pressed', !!ind.showEw); $('togZt').setAttribute('aria-pressed', !!ind.showZt);
   $('togLiq').setAttribute('aria-pressed', !!ind.showLiq); heatDirty = true; applyHeatBg();
 }
 const emaSeries = chart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -5557,6 +5614,7 @@ $('togEw').onclick = () => indToggle(() => ind.showEw = !ind.showEw);
 $('togPappe').onclick = () => indToggle(() => ind.showPappe = !ind.showPappe);
 $('togSes').onclick = () => indToggle(() => ind.showSes = !ind.showSes);
 $('togIntra').onclick = () => indToggle(() => ind.showIntra = !ind.showIntra);
+$('togTram').onclick = () => indToggle(() => ind.showTram = !ind.showTram);
 $('togZt').onclick = () => indToggle(() => ind.showZt = !ind.showZt);
 $('togLiq').onclick = () => indToggle(() => ind.showLiq = !ind.showLiq);
 $('togZs').onclick = () => indToggle(() => { const v = !(ind.showEma || ind.showZs); ind.showEma = v; ind.showZs = v; });
@@ -6224,7 +6282,7 @@ if (window.visualViewport){
   visualViewport.addEventListener('resize', chk); chk();
 }
 /* Menús desplegables "Indicadores" y "Trades" */
-for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togIntra', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
+for (const [ddId, menuId, btnId, label, ids] of [['indDD', 'indMenu', 'togInds', 'Indicadores', ['togZs', 'togSqz', 'togRsi', 'togOi', 'togLiqA', 'togLiq', 'togSes', 'togIntra', 'togTram', 'togEw', 'togPappe']], ['trDD', 'trMenu', 'togTrDD', 'Trades', ['togTrades', 'togZt', 'togSwing']]]){
   const dd = $(ddId), menu = $(menuId), btn = $(btnId), subs = ids.map($);
   const place = () => {
     // en el teléfono (o pantallas bajas) el menú sale como hoja de abajo, en columnas y con desplazamiento propio: el gráfico sigue a la vista
