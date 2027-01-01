@@ -190,6 +190,11 @@ body.viewer #symName{pointer-events:none}body.viewer #symName::after{content:""}
 .btns .indMenu .ghost{justify-content:flex-start;padding:6px 12px;border-radius:7px}
 .btns .indMenu .tog::before{display:block!important}
 #lvPop{position:fixed;z-index:60;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.35);width:280px;max-height:min(70vh,520px);display:flex;flex-direction:column;font-size:13px}
+#lvPop .lvYear{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line,#2a2e39)}
+#lvPop .lvYear input{width:74px;font-size:16px;text-align:center;padding:3px 4px}
+#lvPop .lvYear button{padding:3px 9px}
+#lvPop .lvYear small{opacity:.7;margin-left:auto}
+#lvPop .lvYear a{color:#4fc3f7}
 #lvPop .lvH{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}#lvPop .lvH b{flex:1;white-space:nowrap}
 #lvPop .lvL{overflow:auto;padding:4px 6px}#lvPop label{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:5px;cursor:pointer}#lvPop label:hover{background:var(--accent-soft)}
 #lvPop label span{flex:1}#lvPop label small{color:var(--muted);font-variant-numeric:tabular-nums}#lvPop .lvSep{font-size:11px;color:var(--muted);padding:6px 4px 2px;text-transform:uppercase;letter-spacing:.04em}
@@ -1631,7 +1636,7 @@ new ResizeObserver(([e]) => {
 }).observe($('wrap'));
 
 /* ---------- Datos ---------- */
-const APP_VER = '31/12/2026 18:50';
+const APP_VER = '01/01/2027 02:10';
 // registro de lo que pasa al cargar gráficos, para encontrar fallas (se ve en «⋯» → Diagnóstico)
 const diag = [];
 const dlog = m => { diag.push(new Date().toLocaleTimeString('es-AR', { hour12: false }) + '  ' + m); if (diag.length > 60) diag.shift(); };
@@ -3630,7 +3635,7 @@ function toast(t){
 const IND_SCHEMA = [
   { sec: 'Configuración anual', open: true, f: [
     ['showAnual', 'bool', true, 'Mostrar niveles PAA'], ['paaLine', 'bool', true, 'Mostrar la línea PAA (apertura anual)'],
-    ['anio', 'int', 2026, 'Apertura anual (año)', 1900, 2100],
+    ['anio', 'int', 2026, 'Apertura anual (año)', 1900, 2100], ['anioAuto', 'bool', true, 'Año de la PAA automático (cambia solo cada 1 de enero)'],
     ['paaManual', 'num', 0, 'PAA manual (0 = automático)', 0],
     ['pct', 'num', 10, 'Porcentaje base %', 0.5, 100, 0.5],
     ['dec', 'int', 0, 'Redondeo de decimales', 0, 8],
@@ -5360,20 +5365,22 @@ function calcEma(len){
   for (let i = 0; i < bars.length; i++){ const c = bars[i].close; e = isNaN(e) ? c : a * c + (1 - a) * e; out[i] = i >= len - 1 ? e : NaN; }
   return out;
 }
+// año de la PAA: el actual (cambia solo cada 1 de enero) o el que se eligió a mano
+const paaYear = () => ind.anioAuto !== false ? new Date().getUTCFullYear() : ind.anio;
 function indCompute(){
   indRes = null;
   if (!bars.length) return;
   const n = bars.length, U = i => bars[i].time - TZ, R = {};
   // Apertura anual: vela diaria del 1 de enero (UTC); si no, primera vela del año en el gráfico
-  const ys = Date.UTC(ind.anio, 0, 1) / 1000;
+  const Y0 = paaYear(), ys = Date.UTC(Y0, 0, 1) / 1000;
   let paa = NaN;
   if (ind.paaManual > 0) paa = ind.paaManual;
   else {
     const d = dailySym === state.sym ? dailyBars.find(b => Math.abs(b.time - TZ - ys) < 43200) : null;
     if (d) paa = d.open;
-    else { const b = bars.find(b => new Date((b.time - TZ) * 1000).getUTCFullYear() === ind.anio); if (b) paa = b.open; }
+    else { const b = bars.find(b => new Date((b.time - TZ) * 1000).getUTCFullYear() === Y0); if (b) paa = b.open; }
   }
-  R.paa = paa; R.yearT = ys + TZ;
+  R.paa = paa; R.yearT = ys + TZ; R.year = Y0;
   // Semana (desde el lunes) y día, en UTC
   let cw = NaN, cd = NaN, w = null, wp = null, dd = null;
   for (let i = 0; i < n; i++){
@@ -5641,7 +5648,7 @@ function lvOpen(kind, btn){
   const keys = rows.filter(r => r[0] !== '--').map(r => r[0]);
   const H = document.createElement('div'); H.className = 'lvH';
   H.innerHTML = '<b></b><button class="ghost" data-a="all">Todos</button><button class="ghost" data-a="none">Ninguno</button><button class="ghost" data-a="x">✕</button>';
-  H.querySelector('b').textContent = kind === 'paa' ? 'Niveles PAA' : (isEthBS(state.sym) ? 'Niveles ETH' : 'Niveles BTC');
+  H.querySelector('b').textContent = kind === 'paa' ? 'Niveles PAA ' + paaYear() : (isEthBS(state.sym) ? 'Niveles ETH' : 'Niveles BTC');
   const L = document.createElement('div'); L.className = 'lvL';
   const paint = () => { L.innerHTML = ''; rows.forEach(([k, t, p]) => {
     if (k === '--'){ const d = document.createElement('div'); d.className = 'lvSep'; d.textContent = t; L.appendChild(d); return; }
@@ -5652,7 +5659,28 @@ function lvOpen(kind, btn){
   paint();
   H.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'x') return lvClose();
     indToggle(() => { keys.forEach(k => ind[k] = a === 'all'); if (kind === 'paa') ind.showAnual = true; else ind.showBtc = true; }); paint(); };
-  pop.append(H, L); document.body.appendChild(pop);
+  pop.append(H);
+  if (kind === 'paa'){   // elegir el año de la PAA
+    const A = document.createElement('div'); A.className = 'lvYear';
+    const now = new Date().getUTCFullYear();
+    const draw = () => {
+      const y = paaYear();
+      A.innerHTML = '<span>Año</span><button class="ghost" data-y="-1">◀</button><input type="number" min="2012" max="' + now + '" value="' + y + '"><button class="ghost" data-y="1">▶</button><small>' + (ind.anioAuto !== false ? 'automático' : '<a href="#" data-y="auto">volver al actual</a>') + '</small>';
+      const inp = A.querySelector('input');
+      inp.onchange = () => setY(+inp.value);
+    };
+    const setY = y => {
+      if (!isFinite(y)) return; y = Math.max(2012, Math.min(now, Math.round(y)));
+      indToggle(() => { ind.anio = y; ind.anioAuto = y === now; ind.showAnual = true; });
+      H.querySelector('b').textContent = 'Niveles PAA ' + paaYear();
+      const R2 = indRes, paa = R2 && !isNaN(R2.paa) ? R2.paa : null, st = paa ? ind.pct / 100 * paa : 0;   // precios de la lista con la PAA nueva
+      rows.forEach(r => { if (r[0] === 'paaLine') r[2] = paa; else if (/^u\d+$/.test(r[0])) r[2] = paa ? paa + st * +r[0].slice(1) : null; else if (/^d\d+$/.test(r[0])) r[2] = paa ? paa - st * +r[0].slice(1) : null; });
+      paint(); draw();
+    };
+    A.onclick = e => { const d = e.target.dataset.y; if (!d) return; e.preventDefault(); setY(d === 'auto' ? now : paaYear() + +d); };
+    draw(); pop.append(A);
+  }
+  pop.append(L); document.body.appendChild(pop);
   const r = btn.getBoundingClientRect(), w = 280;
   pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left - 60)) + 'px';
   pop.style.top = Math.min(r.bottom + 6, innerHeight - 120) + 'px';
